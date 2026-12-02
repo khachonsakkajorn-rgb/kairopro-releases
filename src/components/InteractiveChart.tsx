@@ -6,9 +6,12 @@ import {
   Crosshair,
   Flag,
   Loader2,
+  Lock,
+  RefreshCw,
   TrendingUp,
 } from 'lucide-react';
 import { RawCandle, Timeframe, TimeframeTradePlan, UniverseAssetItem } from '../types';
+import type { LockedAIPlanRecord, LockedPlanLiveStatus } from '../engine/aiPlanLockStore';
 import { calcEMASeries } from '../utils/technicalAnalysis';
 import { formatAssetPrice, formatPercent } from '../utils/format';
 
@@ -18,6 +21,10 @@ interface InteractiveChartProps {
   loading?: boolean;
   timeframe: Timeframe;
   activePlan?: TimeframeTradePlan;
+  lockedPlanRecord?: LockedAIPlanRecord | null;
+  planLiveStatus?: LockedPlanLiveStatus;
+  planStatusLabel?: string;
+  onForceRefreshPlan?: () => void;
   onTimeframeChange: (tf: Timeframe) => void;
   onHoverPrice?: (price: number | null, label: string | null) => void;
 }
@@ -68,6 +75,10 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   loading = false,
   timeframe,
   activePlan,
+  lockedPlanRecord,
+  planLiveStatus,
+  planStatusLabel,
+  onForceRefreshPlan,
   onTimeframeChange,
   onHoverPrice,
 }) => {
@@ -190,7 +201,11 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     const max = Math.max(periodHigh, ...(extraLevels.length ? extraLevels : [periodHigh]));
     const range = Math.max(max - min, min * (asset.category === 'FOREX' ? 0.0008 : 0.008));
 
-    const usableW = Math.max(80, boxWidth - padLeft - padRight);
+    const planZoneW =
+      showPlanInRange && activePlan
+        ? Math.min(120, Math.max(74, Math.round(boxWidth * 0.17)))
+        : 0;
+    const usableW = Math.max(80, boxWidth - padLeft - padRight - planZoneW);
     const usableH = Math.max(80, chartH - padTop - padBottom);
     const toY = (val: number) => padTop + usableH - ((val - min) / range) * usableH;
 
@@ -270,6 +285,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     return {
       coords,
       candleW,
+      planZoneW,
+      usableW,
       hasVolume,
       pointsStr,
       areaStr,
@@ -340,10 +357,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const handlePointer = (clientX: number) => {
     if (!wrapRef.current) return;
     const rect = wrapRef.current.getBoundingClientRect();
-    const relX = Math.max(
-      0,
-      Math.min(1, (clientX - rect.left - padLeft) / Math.max(1, rect.width - padLeft - padRight))
-    );
+    const activeW = Math.max(1, chartData.usableW);
+    const relX = Math.max(0, Math.min(1, (clientX - rect.left - padLeft) / activeW));
     const idx = Math.round(relX * (chartData.coords.length - 1));
     setHoverIdx(idx);
     if (onHoverPrice && chartData.coords[idx]) {
@@ -519,6 +534,50 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         </div>
       </div>
 
+      {/* Locked AI Plan Timestamp & Status Banner (Pro Non-Flip-Flop Indicator) */}
+      {lockedPlanRecord && !isMultiYear && (
+        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            <span className="inline-flex items-center gap-1 font-extrabold text-[#111111]">
+              <Lock className="w-3 h-3 text-[#00B843] shrink-0" />
+              <span>แผน AI ออกเมื่อ:</span>
+              <span className="text-[#009939] tabular-nums">{lockedPlanRecord.createdDateThai}</span>
+            </span>
+            {lockedPlanRecord.revision > 1 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-[#EFF6FF] text-[#0284C7] text-[9.5px] font-black">
+                ปรับแผน #{lockedPlanRecord.revision}
+              </span>
+            )}
+            {planStatusLabel && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                  planLiveStatus === 'TP1_HIT' || planLiveStatus === 'TP2_HIT'
+                    ? 'bg-[#E8FBF0] text-[#009939]'
+                    : planLiveStatus === 'WATCH_SL'
+                    ? 'bg-[#FFF0F2] text-[#E11D48]'
+                    : planLiveStatus === 'IN_ZONE'
+                    ? 'bg-[#E8FBF0] text-[#008531]'
+                    : 'bg-white border border-[#EAEEF4] text-[#64748B]'
+                }`}
+              >
+                {planStatusLabel}
+              </span>
+            )}
+          </div>
+          {onForceRefreshPlan && (
+            <button
+              type="button"
+              onClick={onForceRefreshPlan}
+              title="สั่งให้ AI วิเคราะห์โครงสร้างกราฟและออกแผนใหม่ทันที"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white hover:bg-[#F1F5F9] border border-[#EAEEF4] text-[10px] font-extrabold text-[#64748B] hover:text-[#111111] transition cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-2.5 h-2.5" />
+              <span>วิเคราะห์ใหม่</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Live OHLCV Bar (TradingView-style readout for current or hovered candle) */}
       {readoutPt && (
         <div className="flex items-center gap-3 flex-wrap text-[11px] font-bold text-[#64748B] px-1 tabular-nums">
@@ -614,43 +673,104 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             </g>
           )}
 
-          {/* AI Plan Entry Band + TP/SL Dotted Lines */}
+          {/* AI Visual Trade Plan Drawing (TradingView Long Position Box + Projection Arrow) */}
           {chartData.showPlanInRange &&
+            activePlan &&
             chartData.entryTopY !== null &&
-            chartData.entryBotY !== null && (
-              <rect
-                x={padLeft}
-                y={Math.min(chartData.entryTopY, chartData.entryBotY)}
-                width={boxWidth - padLeft - padRight}
-                height={Math.max(4, Math.abs(chartData.entryBotY - chartData.entryTopY))}
-                fill="#5DF591"
-                fillOpacity="0.14"
-              />
-            )}
-          {chartData.showPlanInRange && chartData.tp1Y !== null && (
-            <line
-              x1={padLeft}
-              y1={chartData.tp1Y}
-              x2={boxWidth - padRight}
-              y2={chartData.tp1Y}
-              stroke="#00B843"
-              strokeOpacity="0.55"
-              strokeWidth="1.3"
-              strokeDasharray="5 4"
-            />
-          )}
-          {chartData.showPlanInRange && chartData.slY !== null && (
-            <line
-              x1={padLeft}
-              y1={chartData.slY}
-              x2={boxWidth - padRight}
-              y2={chartData.slY}
-              stroke="#EB3B5A"
-              strokeOpacity="0.55"
-              strokeWidth="1.3"
-              strokeDasharray="5 4"
-            />
-          )}
+            chartData.entryBotY !== null &&
+            chartData.tp1Y !== null &&
+            chartData.slY !== null && (() => {
+              const planX = padLeft + chartData.usableW + 6;
+              const planW = Math.max(36, boxWidth - padRight - planX);
+              const entryMidY = (chartData.entryTopY + chartData.entryBotY) / 2;
+              const profitTop = Math.min(chartData.tp1Y, chartData.entryTopY);
+              const profitH = Math.max(4, Math.abs(chartData.entryTopY - chartData.tp1Y));
+              const riskTop = Math.min(chartData.entryBotY, chartData.slY);
+              const riskH = Math.max(4, Math.abs(chartData.slY - chartData.entryBotY));
+              const arrowStartX = chartData.lastPt ? chartData.lastPt.x : planX - 6;
+              const arrowStartY = chartData.lastPt ? chartData.lastPt.y : entryMidY;
+              const arrowMidX = planX + planW * 0.34;
+              const arrowEndX = planX + planW * 0.84;
+              const arrowEndY = chartData.tp1Y + 4;
+              return (
+                <g>
+                  {/* Subtle Entry Zone Band across Candles */}
+                  <rect
+                    x={padLeft}
+                    y={Math.min(chartData.entryTopY, chartData.entryBotY)}
+                    width={boxWidth - padLeft - padRight}
+                    height={Math.max(4, Math.abs(chartData.entryBotY - chartData.entryTopY))}
+                    fill="#5DF591"
+                    fillOpacity="0.11"
+                  />
+
+                  {/* Green Profit Reward Box (Entry -> TP1) in Future Zone */}
+                  <rect
+                    x={planX}
+                    y={profitTop}
+                    width={planW}
+                    height={profitH}
+                    rx="6"
+                    fill="#00C853"
+                    fillOpacity="0.18"
+                    stroke="#00C853"
+                    strokeOpacity="0.45"
+                    strokeWidth="1"
+                  />
+
+                  {/* Red Stop-Loss Risk Box (Entry -> SL) in Future Zone */}
+                  <rect
+                    x={planX}
+                    y={riskTop}
+                    width={planW}
+                    height={riskH}
+                    rx="6"
+                    fill="#EB3B5A"
+                    fillOpacity="0.16"
+                    stroke="#EB3B5A"
+                    strokeOpacity="0.45"
+                    strokeWidth="1"
+                  />
+
+                  {/* TP1 & SL Clean Horizontal Reference Lines */}
+                  <line
+                    x1={padLeft}
+                    y1={chartData.tp1Y}
+                    x2={boxWidth - padRight}
+                    y2={chartData.tp1Y}
+                    stroke="#00B843"
+                    strokeOpacity="0.6"
+                    strokeWidth="1.3"
+                    strokeDasharray="5 4"
+                  />
+                  <line
+                    x1={padLeft}
+                    y1={chartData.slY}
+                    x2={boxWidth - padRight}
+                    y2={chartData.slY}
+                    stroke="#EB3B5A"
+                    strokeOpacity="0.6"
+                    strokeWidth="1.3"
+                    strokeDasharray="5 4"
+                  />
+
+                  {/* Beginner-Friendly Dashed AI Projection Path Arrow (Current -> Entry -> TP1) */}
+                  <polyline
+                    points={`${arrowStartX.toFixed(1)},${arrowStartY.toFixed(1)} ${arrowMidX.toFixed(
+                      1
+                    )},${entryMidY.toFixed(1)} ${arrowEndX.toFixed(1)},${arrowEndY.toFixed(1)}`}
+                    fill="none"
+                    stroke="#00C853"
+                    strokeWidth="2"
+                    strokeDasharray="4 3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  {/* Crisp Arrowhead pointing to TP1 */}
+                  <circle cx={arrowEndX} cy={arrowEndY} r="3.5" fill="#00C853" />
+                </g>
+              );
+            })()}
 
           {/* Support / Resistance Dotted Lines */}
           {chartData.showSRInRange && chartData.resistanceY !== null && (
@@ -883,15 +1003,38 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
           </div>
         )}
 
-        {/* Floating TP / SL Edge Pills */}
+        {/* Floating Beginner-Friendly TP / Entry / SL Edge Pills */}
         {chartData.showPlanInRange && activePlan && !activePoint && (
           <>
-            <div className="absolute right-2 top-2 text-[10.5px] font-black px-2 py-0.5 rounded-full bg-[#E8FBF0]/95 text-[#008531] border border-[#BBF7D0] pointer-events-none tabular-nums">
-              TP {formatAssetPrice(activePlan.takeProfit1, asset)}
-            </div>
-            <div className="absolute right-2 bottom-2 text-[10.5px] font-black px-2 py-0.5 rounded-full bg-[#FFF0F2]/95 text-[#E11D48] border border-[#FECDD3] pointer-events-none tabular-nums">
-              SL {formatAssetPrice(activePlan.stopLoss, asset)}
-            </div>
+            {chartData.tp1Y !== null && (
+              <div
+                style={{ top: Math.max(6, Math.min(chartH - 72, chartData.tp1Y - 12)) }}
+                className="absolute right-2 text-[10px] font-black px-2 py-0.5 rounded-full bg-[#E8FBF0]/95 text-[#008531] border border-[#BBF7D0] pointer-events-none tabular-nums shadow-2xs"
+              >
+                เป้าขาย {formatAssetPrice(activePlan.takeProfit1, asset)}
+              </div>
+            )}
+            {chartData.entryTopY !== null && chartData.entryBotY !== null && (
+              <div
+                style={{
+                  top: Math.max(
+                    30,
+                    Math.min(chartH - 52, (chartData.entryTopY + chartData.entryBotY) / 2 - 10)
+                  ),
+                }}
+                className="absolute right-2 text-[9.5px] font-extrabold px-2 py-0.5 rounded-full bg-white/95 text-[#008531] border border-[#A7F3D0] pointer-events-none shadow-2xs"
+              >
+                โซนซื้อ
+              </div>
+            )}
+            {chartData.slY !== null && (
+              <div
+                style={{ top: Math.max(54, Math.min(chartH - 26, chartData.slY - 10)) }}
+                className="absolute right-2 text-[10px] font-black px-2 py-0.5 rounded-full bg-[#FFF0F2]/95 text-[#E11D48] border border-[#FECDD3] pointer-events-none tabular-nums shadow-2xs"
+              >
+                ตัดขาดทุน {formatAssetPrice(activePlan.stopLoss, asset)}
+              </div>
+            )}
           </>
         )}
       </div>

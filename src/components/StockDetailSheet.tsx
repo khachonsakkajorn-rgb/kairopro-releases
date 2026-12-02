@@ -65,6 +65,8 @@ import {
   TradeRangeTrackSVG,
 } from './VisualWidgets';
 import { computeForexPositionSizing } from '../engine/assetClassQuant';
+import { resolveLockedAIPlan } from '../engine/aiPlanLockStore';
+import { mergeLiveTickIntoCandles, sanitizeCandles } from '../utils/candleSanitizer';
 import {
   formatAssetPrice,
   formatAssetSymbol,
@@ -244,6 +246,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const [fxSplitOrders, setFxSplitOrders] = useState<number>(2);
   const [copiedPlan, setCopiedPlan] = useState<boolean>(false);
   const [quickAlertDone, setQuickAlertDone] = useState<boolean>(false);
+  const [planRefreshNonce, setPlanRefreshNonce] = useState<number>(0);
 
   const abortRef = useRef<AbortController | null>(null);
   const tfAbortRef = useRef<AbortController | null>(null);
@@ -565,20 +568,30 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       timeframe === '6M' ||
       timeframe === 'YTD' ||
       timeframe === '1Y';
+    const isIntraday = timeframe === '1D' || timeframe === '5D';
     const base = isDailyWindow ? dailyCandles : tfCandlesMap[timeframe] || dailyCandles;
     if (!base || base.length === 0) return [];
-    const copy = [...base];
-    const last = copy[copy.length - 1];
-    if (liveMainPrice > 0 && last.close !== liveMainPrice) {
-      copy[copy.length - 1] = {
-        ...last,
-        close: liveMainPrice,
-        high: Math.max(last.high, liveMainPrice),
-        low: Math.min(last.low, liveMainPrice),
-      };
-    }
-    return copy;
-  }, [timeframe, dailyCandles, tfCandlesMap, liveMainPrice]);
+    const dec = getAssetPriceDecimals(asset);
+    const cleaned = sanitizeCandles(base, dec, isIntraday);
+    if (cleaned.length === 0) return [];
+    return mergeLiveTickIntoCandles(
+      [...cleaned],
+      liveMainPrice,
+      dec,
+      isIntraday ? null : marketSnapshot?.open ?? asset.openPrice ?? null,
+      isIntraday ? null : marketSnapshot?.dayHigh ?? asset.dayHigh ?? null,
+      isIntraday ? null : marketSnapshot?.dayLow ?? asset.dayLow ?? null
+    );
+  }, [
+    timeframe,
+    dailyCandles,
+    tfCandlesMap,
+    liveMainPrice,
+    asset,
+    marketSnapshot?.open,
+    marketSnapshot?.dayHigh,
+    marketSnapshot?.dayLow,
+  ]);
 
   const shownPrice = hoverPrice ?? liveMainPrice;
   const up = liveMainChangePct >= 0;
@@ -588,7 +601,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const fxPipSize = isForex ? asset.pipSize || getForexPipSize(asset.symbol, liveMainPrice) : 0.01;
   const fxAtrPips = isForex ? Math.round((sig.atr14 || 0) / Math.max(0.00001, fxPipSize)) : 0;
 
-  const activePlan: TimeframeTradePlan = useMemo(() => {
+  const freshActivePlan: TimeframeTradePlan = useMemo(() => {
     const fromAi = aiReport?.timeframePlans?.[selectedHorizon];
     if (fromAi) return fromAi;
     return {
@@ -638,6 +651,23 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       ],
     };
   }, [aiReport, selectedHorizon, sig, asset, isForex]);
+
+  // Persistent Non-Flip-Flopping Locked AI Plan (keeps original timestamp & levels until real structural break)
+  const lastForceNonceRef = useRef<number>(0);
+  const lockedPlanBundle = useMemo(() => {
+    const force = planRefreshNonce > lastForceNonceRef.current;
+    if (force) lastForceNonceRef.current = planRefreshNonce;
+    return resolveLockedAIPlan({
+      assetId: asset.id,
+      horizon: selectedHorizon,
+      category: asset.category,
+      livePrice: liveMainPrice,
+      freshPlan: freshActivePlan,
+      forceRefresh: force,
+    });
+  }, [asset.id, asset.category, selectedHorizon, liveMainPrice, freshActivePlan, planRefreshNonce]);
+
+  const activePlan = lockedPlanBundle.record.plan;
 
   const planTp1Pips = isForex
     ? Math.max(0, Math.round((activePlan.takeProfit1 - liveMainPrice) / Math.max(0.00001, fxPipSize)))
@@ -992,6 +1022,10 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               asset={asset}
               candles={activeCandles}
               activePlan={activePlan}
+              lockedPlanRecord={lockedPlanBundle.record}
+              planLiveStatus={lockedPlanBundle.liveStatus}
+              planStatusLabel={lockedPlanBundle.statusLabelThai}
+              onForceRefreshPlan={() => setPlanRefreshNonce((n) => n + 1)}
               loading={(loadingDetail && dailyCandles.length === 0) || loadingTfChart}
               timeframe={timeframe}
               onTimeframeChange={handleTimeframeChange}
