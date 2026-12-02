@@ -1,27 +1,15 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.14",
-  "releasedAt": "2026-12-02T13:32:00.000Z",
+  "version": "1.0.15",
+  "releasedAt": "2026-12-02T14:00:00.000Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.14",
-  "winAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.14/KairoPro-1.0.14-Windows.exe",
-  "macAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.14/KairoPro-1.0.14-macOS.dmg",
-  "androidAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.14/KairoPro-1.0.14-Android.apk",
+  "downloadUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.15",
+  "winAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.15/KairoPro-1.0.15-Windows.exe",
+  "macAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.15/KairoPro-1.0.15-macOS.dmg",
+  "androidAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.15/KairoPro-1.0.15-Android.apk",
   "notesThai": [
-    "อัปเกรดความปลอดภัยรอบด้าน (Security Hardening): เปิด Chromium OS Sandbox + Context Isolation, ปิดสิทธิ์กล้อง/ไมค์/พิกัด/USB/webview อัตโนมัติ, ล็อก Auto-Updater เป็น HTTPS-Only + ตรวจความถูกต้องไฟล์/SHA-256, ป้องกัน Path Traversal + เพิ่ม Security Headers, ตั้งค่า Windows asInvoker ลดการแจ้งเตือน False Positive, ปิด Cleartext HTTP & ADB Backup บน Android และต่อสายระบบ Code Signing อัตโนมัติ (Azure Trusted Signing / .pfx / Apple Developer ID + Notarization / Android Persistent Keystore) พร้อมตาราง SHA-256 บนหน้า Release",
-    "ปรับจูนกราฟแท่งเทียนให้สมบูรณ์แบบระดับ TradingView: ความกว้างแท่งเทียนสมส่วน 72% ไม่เว้นห่างเกินไป, ล็อกไส้เทียนกึ่งกลางพิกเซลเป๊ะทุกแท่งและแท่ง Doji, จัดแนว Volume ตรงกลางแท่ง, แก้บั๊กแท่ง OHLC ผิดรูปบน EUR/USD รายวันเป็น 0 รายการ และตรวจเช็ก API ทุกระบบผ่านครบ 100%",
-    "เปลี่ยนโซนเข้าซื้อบนกราฟเป็นสีเหลือง/ทองชัดเจน (แยกจากเป้าขายสีเขียว & ตัดขาดทุนสีแดง) + ลบเส้นคาดการณ์อนาคตออก เปลี่ยนเป็น Magic Chart ตีเส้นแนวโน้ม (Trendline) พร้อมจุดหมุน Swing High/Low และแนวรับ-แนวต้านจริงจากแท่งเทียน + รวมแท่ง OHLC อัตโนมัติให้แท่งเทียนคมชัดใช้งานได้ทุกไทม์เฟรม (1D ถึง MAX)",
-    "แก้บั๊กกราฟแท่งเทียน OHLC ทุกไทม์เฟรม (1D/5D/3M/1Y/5Y/MAX) พร้อมดึง Binance Klines ตรงสำหรับคริปโตและป้องกันไส้เทียนเพี้ยน + เพิ่มระบบล็อกแผนเทรด AI แบบมืออาชีพ (แสดงวัน-เวลาที่ออกแผนชัดเจน ไม่เปลี่ยนแผนไปมาจนสับสน จะปรับแผนใหม่เฉพาะเมื่อหลุดโครงสร้าง SL ต่อเนื่องหรือทะลุเป้า TP2 แล้ว) + วาดกรอบแผนเทรด AI ด้านขวากราฟ (โซนซื้อ / เป้าขาย / ตัดขาดทุน + เส้นประทิศทาง) เข้าใจง่ายใน 1 วินาที",
-    "อัปเกรดกราฟระดับ TradingView: สลับกราฟแท่งเทียน (Candlestick OHLC) / กราฟเส้น + เปิด/ปิดเส้น EMA 20 / 50 / 200, Bollinger Bands (20, 2σ) และแท่ง Volume พร้อมแถบ OHLCV สด + เพิ่มปฏิทินข่าวเศรษฐกิจโลกแบบเรียลไทม์ (CPI, Non-Farm, FOMC, GDP เวลาไทย พร้อมตัวกรองข่าวกล่องแดงและสกุลเงิน)",
-    "เปิดตัวเวอร์ชันมือถือเต็มรูปแบบ! รองรับ Android (.apk โหลดติดตั้งได้เลยบน GitHub Releases) และ iOS (ซิงก์ลง Xcode พร้อมติดตั้งเข้า iPhone) + ปรับ UI มือถือ 390px, Safe Area รอยบาก/แถบโฮม, ช่องค้นหาเต็มความกว้าง และแก้ตำแหน่งป้ายแจ้งเตือนแถบนำทางล่าง",
-    "ยกเครื่องหน้าพอร์ต Bento ใหม่ + กราฟเส้นการเติบโตของพอร์ต (Equity Curve) + การ์ดหุ้นถือแบบกราฟเปรียบเทียบทุน/ราคาสด + ปฏิทินงบ/XD โฉมใหม่ + สำรอง/ส่งออก CSV & JSON + ราคาเรียลไทม์ระดับ TradingView (<200ms & ทศนิยม Forex 5 ตำแหน่ง) + เครื่องคำนวณงบ/ปันผลหุ้น 3 โหมด & DRIP 5 ปี + ปุ่มตั้งเตือน TP1/SL 1 คลิกพร้อมแจ้งเตือนเดสก์ท็อป + อัปเกรดหน้าแลกเงินและโมชั่นสปริงทั้งแอป",
-    "ออกแบบหน้าพอร์ตใหม่พร้อมกราฟโดนัทสัดส่วน, กราฟแท่งกำไร/ขาดทุนรายตัว & มาตรวัดสกุลเงิน + ยกเครื่องหน้าเทียบหุ้นให้เทียบได้สูงสุด 8 สินทรัพย์พร้อมกันบนกราฟ 1:1 วัน-เดือน-ปีจริง + แก้ส่วนข่าวให้สลับเป็นธีมมืดตามโหมดอัตโนมัติ",
-    "ย้ายตัวกรองทั้งหมดเข้าไปอยู่ในปุ่มตัวกรองแถบด้านบนเป็น Popover ลอยตัว + อัปเกรดเครื่องคำนวณออกไม้ Forex แท้ (คำนวณจุดเข้า 1–3 ไม้, Leverage, Margin ที่ใช้, Free Margin, Margin Level %, ระยะทนลาก Stop Out และสถานะความปลอดภัยเงินทุน)",
-    "ย้ายปุ่มตัวกรอง/ล้างตัวกรอง (✕)/ยอดนิยมไปไว้ข้างช่องค้นหาด้านบน + ลบคู่เงินในหลอดโซนเวลา Forex + เพิ่มเครื่องคำนวณ Lot/การออกไม้/Leverage เฉพาะ Forex + แยก AI วิเคราะห์เชิงปริมาณเฉพาะสินทรัพย์ (Forex Macro Carry, Crypto Flow, Metals, Equities/ETFs)",
-    "ธีมมืดโทนดำ-เทา: ปรับจุดมาร์กเกอร์ราคาบนหลอดเป็นสีขาวชัดเจน + แยกสีพื้นหลัง/หลอด/เส้นกราฟให้คมชัดไม่ดูดกลืนกันทุกหน้าจอ",
-    "ธีมมืดโทนดำ-เทา (ไร้โทนน้ำเงิน คงดีไซน์เดิมและปุ่มสลับธีมขาว/มืด) + ไทม์ไลน์โซนตลาดฟอเร็กซ์ 24 ชม. แบบใหม่ดูง่ายสบายตา + ยิงราคาเรียลไทม์ <300ms ผ่าน Binance WebSocket + Swissquote BBO + Yahoo Spark",
-    "ปุ่มสลับโหมด ธีมขาว / ธีมมืด (คงดีไซน์เดิมทั้งหมด + คงการ์ดข่าวเดิม) + แปลข่าวไทยอัตโนมัติ + โซนตลาดฟอเร็กซ์ 4 Sessions + ราคาเรียลไทม์ 1 วินาที + แก้ภาษาตัวติดตั้ง Windows",
-    "ธีมมืดทั้งแอป (คงส่วนข่าวเดิม) + แปลข่าวไทยอัตโนมัติ + โซนตลาดฟอเร็กซ์ 4 Sessions + ราคาเรียลไทม์ 1 วินาที + แก้ภาษาตัวติดตั้ง Windows",
-    "เวอร์ชันเปิดตัว KairoPro แอปเดสก์ท็อปวิเคราะห์ตลาดโลกแบบเรียลไทม์ (Windows .exe & macOS .dmg)"
+    "ปรับหน้าต่างศูนย์อัปเดตซอฟต์แวร์ (Update Center) ให้พอดีกับหน้าจอทุกขนาด: ตรึงหัวข้อและปุ่มกดอัปเดตไว้ด้านบนเสมอ + เพิ่มกล่องเลื่อนอ่านบันทึกอัปเดตและปุ่มย่อ/ขยายประวัติเวอร์ชัน",
+    "อัปเกรดความปลอดภัยรอบด้าน: เปิด Chromium Sandbox + ปิดสิทธิ์กล้อง/ไมค์/USB อัตโนมัติ, ล็อก Auto-Updater เป็น HTTPS-Only + ตรวจ SHA-256 และรองรับ Code Signing อัตโนมัติครบทุกแพลตฟอร์ม",
+    "กราฟแท่งเทียน OHLC ระดับ TradingView สมส่วน 72% พร้อมโซนเข้าซื้อสีเหลือง, Magic Chart ตีเส้นแนวโน้ม-แนวรับ/แนวต้านจริง และระบบล็อกแผนเทรด AI พร้อมปฏิทินข่าวเศรษฐกิจโลก"
   ]
 }

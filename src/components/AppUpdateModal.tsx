@@ -12,6 +12,7 @@ import {
   ExternalLink,
   AlertCircle,
   RotateCcw,
+  ChevronDown,
 } from 'lucide-react';
 import {
   APP_COPYRIGHT,
@@ -51,6 +52,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
     }
   });
   const [showServerSettings, setShowServerSettings] = useState<boolean>(false);
+  const [showAllNotes, setShowAllNotes] = useState<boolean>(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
   const [status, setStatus] = useState<DesktopUpdateStatus>({
@@ -213,10 +215,12 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
     status.releaseNotes && status.releaseNotes.length > 0
       ? status.releaseNotes
       : manifest?.notesThai || [];
+  const visibleNotes = showAllNotes ? notesToDisplay : notesToDisplay.slice(0, 2);
+  const hiddenNotesCount = Math.max(0, notesToDisplay.length - visibleNotes.length);
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -230,10 +234,10 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 12 }}
           transition={{ duration: 0.18 }}
-          className="relative z-10 w-full max-w-lg rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.22)] overflow-hidden"
+          className="relative z-10 w-full max-w-lg max-h-[min(86dvh,640px)] flex flex-col rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.22)] overflow-hidden"
         >
-          {/* Dark Header Banner */}
-          <div className="bg-[#111111] text-white px-5 py-4 flex items-center justify-between gap-3">
+          {/* Fixed Dark Header Banner */}
+          <div className="shrink-0 bg-[#111111] text-white px-5 py-3.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-2xl bg-[#5DF591] text-[#111111] flex items-center justify-center font-black text-base shrink-0">
                 KP
@@ -264,10 +268,10 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
             </button>
           </div>
 
-          <div className="p-5 space-y-4">
-            {/* Status Card */}
+          {/* Pinned Status & Primary Update Action Card (Always Visible & Clickable) */}
+          <div className="shrink-0 px-4 sm:px-5 pt-4 pb-3 border-b border-[#F1F5F9]">
             <div
-              className={`rounded-2xl p-4 border space-y-2.5 ${
+              className={`rounded-2xl p-3.5 sm:p-4 border space-y-2.5 ${
                 status.state === 'available' || status.state === 'downloaded'
                   ? 'bg-[#EEFCF3] border-[#5DF591]'
                   : status.state === 'error'
@@ -377,10 +381,13 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                 )}
               </div>
             </div>
+          </div>
 
+          {/* Scrollable Body (Release Notes & Feed Settings) */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-3.5 space-y-3.5">
             {/* Release Notes */}
             {notesToDisplay.length > 0 && (
-              <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 space-y-2">
+              <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 sm:p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-black text-[#111111]">
                   <span>บันทึกการอัปเดต (v{manifest?.version || currentVersion})</span>
                   {manifest?.releasedAt && (
@@ -393,8 +400,8 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                     </span>
                   )}
                 </div>
-                <ul className="space-y-1.5">
-                  {notesToDisplay.map((note, idx) => (
+                <ul className="space-y-2">
+                  {visibleNotes.map((note, idx) => (
                     <li
                       key={idx}
                       className="text-xs font-medium text-[#475569] flex items-start gap-2 leading-relaxed"
@@ -404,11 +411,30 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                     </li>
                   ))}
                 </ul>
+
+                {notesToDisplay.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllNotes((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#00A83E] hover:text-[#008A33] pt-0.5 transition cursor-pointer"
+                  >
+                    <span>
+                      {showAllNotes
+                        ? 'ซ่อนประวัติเวอร์ชันก่อนหน้า'
+                        : `ดูประวัติเวอร์ชันก่อนหน้า (+${hiddenNotesCount})`}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        showAllNotes ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                )}
               </div>
             )}
 
             {/* Collapsible Update Server URL Configuration */}
-            <div className="border-t border-[#F1F5F9] pt-3">
+            <div className="border-t border-[#F1F5F9] pt-3 pb-1">
               <button
                 type="button"
                 onClick={() => setShowServerSettings((v) => !v)}
