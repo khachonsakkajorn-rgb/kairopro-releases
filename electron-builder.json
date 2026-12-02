@@ -56,7 +56,6 @@
   },
   "win": {
     "icon": "build/icon.ico",
-    "signAndEditExecutable": false,
     "target": [
       {
         "target": "nsis",
@@ -85,8 +84,9 @@
   "publish": [
     {
       "provider": "github",
-      "owner": "mrkajorn",
-      "repo": "kairopro-releases"
+      "owner": "khachonsakkajorn-rgb",
+      "repo": "kairopro-releases",
+      "releaseType": "release"
     }
   ]
 }

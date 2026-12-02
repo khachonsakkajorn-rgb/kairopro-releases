@@ -11,7 +11,7 @@ try {
 }
 
 const DEFAULT_RELEASE_FEED_URL =
-  'https://github.com/mrkajorn/kairopro-releases/releases/latest/download';
+  'https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/latest/download';
 
 let mainWindow = null;
 let staticServer = null;

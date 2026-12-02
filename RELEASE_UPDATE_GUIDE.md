@@ -21,7 +21,7 @@
 ## 2. ตั้งค่า GitHub Releases Auto-Update (ทำครั้งเดียว — บิลด์ครบทั้ง Windows `.exe` และ macOS `.dmg` อัตโนมัติ!)
 
 ระบบตั้งค่าช่องทางเริ่มต้นไว้แล้วที่:
-`https://github.com/mrkajorn/kairopro-releases/releases/latest/download`
+`https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/latest/download`
 
 1. สร้าง Repository บน GitHub ชื่อ **`kairopro-releases`** (ตั้งเป็น **Public** เพื่อให้เครื่องที่ติดตั้งแอปโหลดอัปเดตได้ฟรีไม่จำกัด)
    - *(หากชื่อบัญชี GitHub ของคุณไม่ใช่ `mrkajorn` ให้แก้คำว่า `mrkajorn` ใน `electron-builder.json`, `electron/main.cjs`, และ `src/data/appVersion.ts` เป็นชื่อบัญชีของคุณ)*
@@ -30,7 +30,7 @@
    git init
    git add .
    git commit -m "Release KairoPro v1.0.0"
-   git remote add origin https://github.com/mrkajorn/kairopro-releases.git
+   git remote add origin https://github.com/khachonsakkajorn-rgb/kairopro-releases.git
    git push -u origin main
    git tag v1.0.0
    git push origin v1.0.0
