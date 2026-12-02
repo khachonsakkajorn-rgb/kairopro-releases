@@ -8,9 +8,9 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 
 const DEFAULT_MANIFEST_URL =
-  'https://raw.githubusercontent.com/khachonsakkajorn-rgb/kairopro-releases/main/public/version.json';
+  'https://raw.githubusercontent.com/mrkajorn/kairopro-releases/main/public/version.json';
 const DEFAULT_RELEASE_DOWNLOAD_BASE =
-  'https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download';
+  'https://github.com/mrkajorn/kairopro-releases/releases/download';
 
 const TRUSTED_UPDATE_HOST_SUFFIXES = ['github.com', 'githubusercontent.com'];
 
@@ -140,7 +140,11 @@ function loadSavedFeedUrl() {
     const raw = fs.readFileSync(getUpdaterConfigPath(), 'utf8');
     const parsed = JSON.parse(raw);
     if (parsed?.feedUrl && /^https:\/\//i.test(parsed.feedUrl)) {
-      configuredFeedUrl = normalizeManifestUrl(parsed.feedUrl);
+      const migrated = String(parsed.feedUrl).replace(
+        /khachonsakkajorn-rgb\/kairopro-releases/gi,
+        'mrkajorn/kairopro-releases'
+      );
+      configuredFeedUrl = normalizeManifestUrl(migrated);
     }
   } catch {
     configuredFeedUrl = DEFAULT_MANIFEST_URL;

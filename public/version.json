@@ -1,15 +1,15 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.15",
-  "releasedAt": "2026-12-02T14:00:00.000Z",
+  "version": "1.0.16",
+  "releasedAt": "2026-12-02T14:40:00.000Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.15",
-  "winAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.15/KairoPro-1.0.15-Windows.exe",
-  "macAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.15/KairoPro-1.0.15-macOS.dmg",
-  "androidAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.15/KairoPro-1.0.15-Android.apk",
+  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.16",
+  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.16/KairoPro-1.0.16-Windows.exe",
+  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.16/KairoPro-1.0.16-macOS.dmg",
+  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.16/KairoPro-1.0.16-Android.apk",
   "notesThai": [
-    "ปรับหน้าต่างศูนย์อัปเดตซอฟต์แวร์ (Update Center) ให้พอดีกับหน้าจอทุกขนาด: ตรึงหัวข้อและปุ่มกดอัปเดตไว้ด้านบนเสมอ + เพิ่มกล่องเลื่อนอ่านบันทึกอัปเดตและปุ่มย่อ/ขยายประวัติเวอร์ชัน",
-    "อัปเกรดความปลอดภัยรอบด้าน: เปิด Chromium Sandbox + ปิดสิทธิ์กล้อง/ไมค์/USB อัตโนมัติ, ล็อก Auto-Updater เป็น HTTPS-Only + ตรวจ SHA-256 และรองรับ Code Signing อัตโนมัติครบทุกแพลตฟอร์ม",
-    "กราฟแท่งเทียน OHLC ระดับ TradingView สมส่วน 72% พร้อมโซนเข้าซื้อสีเหลือง, Magic Chart ตีเส้นแนวโน้ม-แนวรับ/แนวต้านจริง และระบบล็อกแผนเทรด AI พร้อมปฏิทินข่าวเศรษฐกิจโลก"
+    "อัปเดตช่องทางอัปเดตอย่างเป็นทางการเป็น github.com/mrkajorn/kairopro-releases (รองรับการย้ายลิงก์อัตโนมัติจากเวอร์ชันก่อนหน้า)",
+    "ปรับหน้าต่างศูนย์อัปเดตซอฟต์แวร์ (Update Center) ให้พอดีกับหน้าจอทุกขนาด: ตรึงหัวข้อและปุ่มกดอัปเดตไว้ด้านบนเสมอ + เพิ่มกล่องเลื่อนอ่านบันทึกอัปเดต",
+    "อัปเกรดความปลอดภัยรอบด้าน: Chromium Sandbox, HTTPS-Only Auto-Updater + ตรวจ SHA-256 และตารางตรวจสอบ SHA-256 บนหน้า Release"
   ]
 }

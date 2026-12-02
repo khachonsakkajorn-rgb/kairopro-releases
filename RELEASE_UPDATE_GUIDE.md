@@ -7,7 +7,7 @@
 
 ## 1. หน้าดาวน์โหลดสำหรับผู้ใช้งานทั่วไป (เห็นแค่ 2 ไฟล์)
 
-บนหน้า GitHub Releases (`https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases`) จะแสดงไฟล์ให้เลือกโหลดเพียง **2 ไฟล์เท่านั้น** ไม่มีไฟล์เทคนิคปะปน:
+บนหน้า GitHub Releases (`https://github.com/mrkajorn/kairopro-releases/releases`) จะแสดงไฟล์ให้เลือกโหลดเพียง **2 ไฟล์เท่านั้น** ไม่มีไฟล์เทคนิคปะปน:
 
 1. **`KairoPro-<version>-Windows.exe`** — สำหรับเครื่อง Windows (ดับเบิลคลิกติดตั้งได้ทันที)
 2. **`KairoPro-<version>-macOS.dmg`** — สำหรับเครื่อง Mac ทุกรุ่น (รวม Apple Silicon M1–M4 และ Intel ในไฟล์เดียว)
