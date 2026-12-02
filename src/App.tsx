@@ -1158,7 +1158,7 @@ export const App: React.FC = () => {
     setSearchingQuick(true);
     const t = setTimeout(() => {
       apiFetch(
-        `/api/universe/query?q=${encodeURIComponent(trimmed)}&limit=8&includeFx=0`,
+        `/api/universe/query?q=${encodeURIComponent(trimmed)}&limit=8&includeFx=1`,
         { signal: ctrl.signal }
       )
         .then((r) => (r.ok ? r.json() : null))
@@ -1204,8 +1204,8 @@ export const App: React.FC = () => {
   return (
     <div className="h-[100dvh] w-full flex flex-col overflow-hidden bg-[#F4F6FA] text-[#111111]">
       {/* PRO NATIVE APP TOP BAR WITH INTEGRATED UNIVERSAL OMNI-SEARCH */}
-      <header className="shrink-0 z-40 bg-white/95 backdrop-blur-xl border-b border-[#EAEEF4]">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-7 h-15 flex items-center justify-between gap-2 sm:gap-4">
+      <header className="shrink-0 z-40 bg-white/95 backdrop-blur-xl border-b border-[#EAEEF4] pt-[env(safe-area-inset-top)]">
+        <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 lg:px-7 h-14 sm:h-15 flex items-center justify-between gap-1.5 sm:gap-4">
           {/* Brand: KairoPro */}
           <button
             type="button"
@@ -1271,7 +1271,7 @@ export const App: React.FC = () => {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 4 }}
                   transition={{ duration: 0.14 }}
-                  className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_18px_48px_rgba(15,23,42,0.16)] overflow-hidden"
+                  className="fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top))] sm:absolute sm:inset-x-auto sm:left-0 sm:right-0 sm:top-[calc(100%+8px)] z-50 rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_18px_48px_rgba(15,23,42,0.16)] overflow-hidden"
                 >
                   {searchingQuick && quickResults.length === 0 ? (
                     <div className="py-6 flex items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
@@ -1399,7 +1399,7 @@ export const App: React.FC = () => {
                         setPage(1);
                       }}
                       aria-label="เรียงลำดับสินทรัพย์"
-                      className="h-9 px-2.5 sm:px-3 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-xs font-extrabold text-[#111111] cursor-pointer shrink-0 max-w-[105px] sm:max-w-none"
+                      className="hidden sm:block h-9 px-2.5 sm:px-3 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-xs font-extrabold text-[#111111] cursor-pointer shrink-0 max-w-[105px] sm:max-w-none"
                     >
                       <option value="POPULAR">ยอดนิยม</option>
                       <option value="SCORE_DESC">คะแนน AI สูงสุด</option>
@@ -1577,7 +1577,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowUpdateModal(true)}
-              className={`relative h-9 px-2.5 sm:px-3 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 tabular-nums ${
+              className={`relative h-9 px-2.5 sm:px-3 rounded-full border text-[11px] font-extrabold hidden sm:inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 tabular-nums ${
                 hasAppUpdate
                   ? 'bg-[#EEFCF3] border-[#00C853] text-[#008531]'
                   : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#E5EAF0] text-[#475569] hover:text-[#111111]'
@@ -1637,7 +1637,7 @@ export const App: React.FC = () => {
               whileHover={{ scale: 1.06 }}
               whileTap={{ scale: 0.9, rotate: -35 }}
               onClick={() => fetchUniverse(true)}
-              className="w-9 h-9 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[#111111] flex items-center justify-center transition cursor-pointer shrink-0"
+              className="hidden sm:flex w-9 h-9 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[#111111] items-center justify-center transition cursor-pointer shrink-0"
               title={lastUpdated ? `ซิงก์สดล่าสุด ${lastUpdated} (คลิกเพื่อรีเฟรช)` : 'รีเฟรชข้อมูลสด'}
               aria-label="รีเฟรชข้อมูลสด"
             >
@@ -1692,7 +1692,7 @@ export const App: React.FC = () => {
         ref={mainScrollRef}
         className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain"
       >
-        <main className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 lg:px-7 pt-4 sm:pt-5 pb-28">
+        <main className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 lg:px-7 pt-3.5 sm:pt-5 pb-[calc(7rem+env(safe-area-inset-bottom))]">
           <AnimatePresence mode="wait">
             {selectedAsset ? (
               <motion.div
@@ -1849,8 +1849,8 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* UNIVERSAL FLOATING BOTTOM NAVIGATION DOCK (RESPONSIVE FOR iPHONE & MACBOOK) */}
-      <div className="fixed bottom-3 inset-x-0 z-30 flex justify-center px-3 pointer-events-none">
+      {/* UNIVERSAL FLOATING BOTTOM NAVIGATION DOCK (RESPONSIVE FOR iPHONE & ANDROID & DESKTOP) */}
+      <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] inset-x-0 z-30 flex justify-center px-3 pointer-events-none">
         <motion.nav
           initial={{ y: 24, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
@@ -1887,12 +1887,12 @@ export const App: React.FC = () => {
                   {tab.label}
                 </span>
                 {tab.badge !== undefined && (
-                  <span className="relative z-10 absolute top-1 right-2 sm:static min-w-[15px] h-[15px] sm:h-4 px-1 rounded-full bg-[#5DF591] text-[#111111] text-[9px] font-black flex items-center justify-center">
+                  <span className="z-10 absolute top-1 right-2 sm:static min-w-[15px] h-[15px] sm:h-4 px-1 rounded-full bg-[#5DF591] text-[#111111] text-[9px] font-black flex items-center justify-center">
                     {tab.badge}
                   </span>
                 )}
                 {tab.dot && !active && (
-                  <span className="relative z-10 absolute top-1.5 right-2.5 sm:static w-1.5 h-1.5 rounded-full bg-[#00C853] shrink-0 animate-pulse" />
+                  <span className="z-10 absolute top-1.5 right-2.5 sm:static w-1.5 h-1.5 rounded-full bg-[#00C853] shrink-0 animate-pulse" />
                 )}
               </motion.button>
             );

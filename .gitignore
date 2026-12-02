@@ -9,6 +9,8 @@ release/
 *.zip
 *.blockmap
 *.7z
+*.apk
+*.jks
 
 # Capacitor generated native web bundles & Pods
 ios/App/App/public/

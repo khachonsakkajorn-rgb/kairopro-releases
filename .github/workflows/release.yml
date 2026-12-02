@@ -1,4 +1,4 @@
-name: Build & Publish KairoPro Releases (Windows & macOS)
+name: Build & Publish KairoPro Releases (Windows, macOS & Android)
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   prepare-release:
-    name: Prepare Clean 2-File Release
+    name: Prepare Clean 3-File Release
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -24,7 +24,7 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           VER="${TAG_NAME#v}"
-          NOTES=$(printf '## KairoPro %s — วิเคราะห์ตลาดโลก & บริหารพอร์ตเรียลไทม์ (© Mr.KAJORN)\n\nรวมข้อมูลจริงเรียลไทม์ **12,690+ สินทรัพย์** ในแอปเดียว (หุ้นสหรัฐฯ + ADR, ETF โลก, หุ้นไทย & DR, ทองคำ-แร่ธาตุ-พลังงาน-เกษตร 18 รายการ, คริปโต 24/7 และฟอเร็กซ์ 61 คู่เงิน) พร้อมระบบ AI วิเคราะห์กราฟ/TP-SL อ่านสลิปบนเครื่อง 100%% โดยไม่ต้องใช้ API Key\n\n### วิธีการดาวน์โหลดและติดตั้ง (เลือกเพียง 1 ไฟล์ตามเครื่องของคุณ)\n- **Windows (Windows 10/11 64-bit):** กดโหลดไฟล์ **`KairoPro-%s-Windows.exe`** ด้านล่างแล้วดับเบิลคลิกติดตั้ง *(หากขึ้นเตือน SmartScreen ให้กด More info → Run anyway)*\n- **macOS (รองรับทั้ง Mac ชิป M1-M4 และ Intel):** กดโหลดไฟล์ **`KairoPro-%s-macOS.dmg`** ด้านล่าง เปิดไฟล์แล้วลากไอคอนเข้า **`Applications`** *(หากเปิดครั้งแรกติดแจ้งเตือนให้ไปที่ System Settings → Privacy & Security → Open Anyway)*\n\n### คู่มือการใช้งานย่อ\n- ใช้แถบ **9 หมวดหมู่** หรือ **ช่องค้นหาด้านบน** เพื่อค้นหาสินทรัพย์ แตะการ์ดเพื่อดูกราฟ 11 ไทม์เฟรมและแผนเทรด AI\n- แท็บด้านล่างสลับดู **ตลาด / พอร์ต (สแกนสลิปบนเครื่อง) / เทียบ & DCA / แลกเงิน 14 สกุล** และกดปุ่มเวอร์ชัน **`v%s`** มุมขวาบนเพื่อเช็กอัปเดตอัตโนมัติ\n- ดูคู่มือฉบับเต็มได้ที่ [หน้าหลักคู่มือ KairoPro](https://github.com/khachonsakkajorn-rgb/kairopro-releases#readme)\n\n> **คำเตือนความเสี่ยง:** การลงทุนมีความเสี่ยง ผู้ลงทุนควรศึกษาข้อมูลและพิจารณาความเสี่ยงด้วยตนเองก่อนตัดสินใจลงทุนทุกครั้ง ข้อมูลและสัญญาณ AI เป็นเพียงเครื่องมือประกอบการวิเคราะห์เท่านั้น มิใช่คำแนะนำการลงทุน\n' "$TAG_NAME" "$VER" "$VER" "$VER")
+          NOTES=$(printf '## KairoPro %s — วิเคราะห์ตลาดโลก & บริหารพอร์ตเรียลไทม์ (© Mr.KAJORN)\n\nรวมข้อมูลจริงเรียลไทม์ **12,690+ สินทรัพย์** ในแอปเดียว (หุ้นสหรัฐฯ + ADR, ETF โลก, หุ้นไทย & DR, ทองคำ-แร่ธาตุ-พลังงาน-เกษตร 18 รายการ, คริปโต 24/7 และฟอเร็กซ์ 61 คู่เงิน) พร้อมระบบ AI วิเคราะห์กราฟ/TP-SL อ่านสลิปบนเครื่อง 100%% โดยไม่ต้องใช้ API Key\n\n### วิธีการดาวน์โหลดและติดตั้ง (เลือกเพียง 1 ไฟล์ตามอุปกรณ์ของคุณ)\n- **Windows (Windows 10/11 64-bit):** กดโหลดไฟล์ **`KairoPro-%s-Windows.exe`** ด้านล่างแล้วดับเบิลคลิกติดตั้ง *(หากขึ้นเตือน SmartScreen ให้กด More info → Run anyway)*\n- **macOS (รองรับทั้ง Mac ชิป M1-M4 และ Intel):** กดโหลดไฟล์ **`KairoPro-%s-macOS.dmg`** ด้านล่าง เปิดไฟล์แล้วลากไอคอนเข้า **`Applications`** *(หากเปิดครั้งแรกติดแจ้งเตือนให้ไปที่ System Settings → Privacy & Security → Open Anyway)*\n- **Android (มือถือ/แท็บเล็ต Android):** กดโหลดไฟล์ **`KairoPro-%s-Android.apk`** ลงเครื่องแล้วแตะติดตั้ง *(อนุญาต "ติดตั้งแอปที่ไม่รู้จัก" ในเบราว์เซอร์เมื่อระบบถาม)*\n\n### คู่มือการใช้งานย่อ\n- ใช้แถบ **9 หมวดหมู่** หรือ **ช่องค้นหาด้านบน** เพื่อค้นหาสินทรัพย์ แตะการ์ดเพื่อดูกราฟ 11 ไทม์เฟรมและแผนเทรด AI\n- แท็บด้านล่างสลับดู **ตลาด / พอร์ต (สแกนสลิปบนเครื่อง) / เทียบ & DCA / แลกเงิน 14 สกุล** และกดปุ่มเวอร์ชัน **`v%s`** มุมขวาบนเพื่อเช็กอัปเดตอัตโนมัติ\n- ดูคู่มือฉบับเต็มได้ที่ [หน้าหลักคู่มือ KairoPro](https://github.com/khachonsakkajorn-rgb/kairopro-releases#readme)\n\n> **คำเตือนความเสี่ยง:** การลงทุนมีความเสี่ยง ผู้ลงทุนควรศึกษาข้อมูลและพิจารณาความเสี่ยงด้วยตนเองก่อนตัดสินใจลงทุนทุกครั้ง ข้อมูลและสัญญาณ AI เป็นเพียงเครื่องมือประกอบการวิเคราะห์เท่านั้น มิใช่คำแนะนำการลงทุน\n' "$TAG_NAME" "$VER" "$VER" "$VER" "$VER")
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release create "$TAG_NAME" --title "KairoPro $TAG_NAME" --notes "$NOTES"
           else
@@ -97,3 +97,63 @@ jobs:
         run: |
           DMG_FILE=$(ls release/*-macOS.dmg | head -n 1)
           gh release upload "$TAG_NAME" "$DMG_FILE" --clobber
+
+  build-android:
+    name: Build Android App (.apk)
+    needs: prepare-release
+    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 21 (for Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build KairoPro web bundle & sync Android
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: Build & Sign Installable Android APK
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          VER="${TAG_NAME#v}"
+          if [ -z "$VER" ] || [ "$VER" = "main" ]; then
+            VER=$(node -p "require('./package.json').version")
+          fi
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+          RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            RAW_APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          fi
+          BT_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          keytool -genkey -v -keystore kairopro-release.jks -storepass kairopro2026 -keypass kairopro2026 -alias kairopro -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=KairoPro, OU=Mobile, O=MrKAJORN, L=Bangkok, ST=BKK, C=TH"
+          "$BT_DIR/zipalign" -v -p 4 "$RAW_APK" app-aligned.apk
+          "$BT_DIR/apksigner" sign --ks kairopro-release.jks --ks-pass pass:kairopro2026 --key-pass pass:kairopro2026 --ks-key-alias kairopro --out "../KairoPro-${VER}-Android.apk" app-aligned.apk
+          "$BT_DIR/apksigner" verify "../KairoPro-${VER}-Android.apk"
+          ls -lh "../KairoPro-${VER}-Android.apk"
+
+      - name: Upload ONLY .apk to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          APK_FILE=$(ls KairoPro-*-Android.apk | head -n 1)
+          gh release upload "$TAG_NAME" "$APK_FILE" --clobber
