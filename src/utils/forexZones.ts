@@ -8,11 +8,15 @@ export interface ForexSessionZone {
   isOpen: boolean;
   localTimeStr: string;
   bkkHoursStr: string;
+  bkkStartMin: number;
+  bkkEndMin: number;
   pairsHint: string;
 }
 
 export interface ForexGlobalClockSummary {
   isMarketOpen: boolean;
+  bkkNowMin: number;
+  bkkTimeStr: string;
   activeZonesLabelThai: string;
   detailThai: string;
   isOverlap: boolean;
@@ -43,23 +47,29 @@ function getZoneClockInfo(timeZone: string, now: Date) {
  * Computes exact Bangkok (UTC+7) open-close window for any timezone's local trading hours,
  * automatically adapting to US/UK/Australia Daylight Saving Time year-round.
  */
-function computeBkkWindowStr(timeZone: string, openHour: number, closeHour: number, now: Date): string {
+function computeBkkWindow(
+  timeZone: string,
+  openHour: number,
+  closeHour: number,
+  now: Date
+): { str: string; startMin: number; endMin: number } {
   const bkkInfo = getZoneClockInfo('Asia/Bangkok', now);
   const zoneInfo = getZoneClockInfo(timeZone, now);
   let diffMin = bkkInfo.minutesOfDay - zoneInfo.minutesOfDay;
   if (diffMin > 12 * 60) diffMin -= 24 * 60;
   if (diffMin < -12 * 60) diffMin += 24 * 60;
 
+  const normMin = (m: number) => ((m % (24 * 60)) + 24 * 60) % (24 * 60);
   const fmtMin = (totalMin: number) => {
-    const m = ((totalMin % (24 * 60)) + 24 * 60) % (24 * 60);
+    const m = normMin(totalMin);
     const hh = String(Math.floor(m / 60)).padStart(2, '0');
     const mm = String(m % 60).padStart(2, '0');
     return `${hh}:${mm}`;
   };
 
-  const bkkStart = fmtMin(openHour * 60 + diffMin);
-  const bkkEnd = fmtMin(closeHour * 60 + diffMin);
-  return `${bkkStart}–${bkkEnd} น.`;
+  const startMin = normMin(openHour * 60 + diffMin);
+  const endMin = normMin(closeHour * 60 + diffMin);
+  return { str: `${fmtMin(startMin)}–${fmtMin(endMin)} น.`, startMin, endMin };
 }
 
 /**
@@ -125,6 +135,8 @@ export function getForexGlobalClockSummary(now = new Date()): ForexGlobalClockSu
     },
   ];
 
+  const bkkNow = getZoneClockInfo('Asia/Bangkok', now);
+
   const zones: ForexSessionZone[] = specs.map((sp) => {
     const zInfo = getZoneClockInfo(sp.timeZone, now);
     const isWeekdayInZone = zInfo.weekday !== 'Sat' && zInfo.weekday !== 'Sun';
@@ -133,18 +145,23 @@ export function getForexGlobalClockSummary(now = new Date()): ForexGlobalClockSu
       isWeekdayInZone &&
       zInfo.minutesOfDay >= sp.openLocalHour * 60 &&
       zInfo.minutesOfDay < sp.closeLocalHour * 60;
+    const win = computeBkkWindow(sp.timeZone, sp.openLocalHour, sp.closeLocalHour, now);
 
     return {
       ...sp,
       isOpen,
       localTimeStr: zInfo.timeStr,
-      bkkHoursStr: computeBkkWindowStr(sp.timeZone, sp.openLocalHour, sp.closeLocalHour, now),
+      bkkHoursStr: win.str,
+      bkkStartMin: win.startMin,
+      bkkEndMin: win.endMin,
     };
   });
 
   if (!isMarketOpen) {
     return {
       isMarketOpen: false,
+      bkkNowMin: bkkNow.minutesOfDay,
+      bkkTimeStr: bkkNow.timeStr,
       activeZonesLabelThai: 'ตลาดปิดสุดสัปดาห์',
       detailThai: 'เปิดตลาดวันจันทร์ ~04:00–05:00 น. ตามเวลาไทย',
       isOverlap: false,
@@ -171,6 +188,8 @@ export function getForexGlobalClockSummary(now = new Date()): ForexGlobalClockSu
 
   return {
     isMarketOpen: true,
+    bkkNowMin: bkkNow.minutesOfDay,
+    bkkTimeStr: bkkNow.timeStr,
     activeZonesLabelThai,
     detailThai,
     isOverlap,

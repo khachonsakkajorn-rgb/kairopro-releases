@@ -429,6 +429,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
         return;
       }
       inFlight = true;
+      const tStart = Date.now();
       try {
         const r = await apiFetch(
           `/api/universe/live-quote?id=${encodeURIComponent(asset.id)}&_ts=${Date.now()}`,
@@ -453,7 +454,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       } finally {
         inFlight = false;
         if (!cancelled) {
-          timerId = setTimeout(poll, intervalMs);
+          const elapsed = Date.now() - tStart;
+          timerId = setTimeout(poll, Math.max(200, intervalMs - elapsed));
         }
       }
     };

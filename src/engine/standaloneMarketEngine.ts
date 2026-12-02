@@ -2838,7 +2838,7 @@ export async function handleStandaloneApi(
       const quotes: Record<string, any> = {};
       const fxUpdates: Record<string, { priceTHB: number; changePercent: number }> = {};
 
-      // Fast 1-second Binance spot stream for any visible Crypto pairs
+      // Fast 1-second feeds in parallel: Binance Crypto + Swissquote Spot Metals/FX + Yahoo Multi-Symbol Spark + TradingView
       const cryptoIds = rawIds.filter((id) => id.startsWith('CRYPTO:') && id.endsWith('USD'));
       const binanceMap = new Map<string, { price: number; changePercent: number; high: number; low: number }>();
       const binanceSyms = cryptoIds
@@ -2852,9 +2852,58 @@ export async function handleStandaloneApi(
                 JSON.stringify(binanceSyms.slice(0, 20).map((b) => b.pair))
               )}`,
               {},
-              2500
+              1600
             )
           : Promise.resolve({ ok: false, status: 0, data: null });
+
+      const nonCryptoMap = new Map<string, string>();
+      for (const id of rawIds) {
+        const it = universeById.get(id);
+        if (!it || it.category === 'CRYPTO') continue;
+        const yS =
+          it.category === 'FOREX'
+            ? `${it.symbol}=X`
+            : it.category === 'GOLD'
+            ? getMineralConfig(it.id)?.yahooSym || 'GC=F'
+            : it.category === 'TH_STOCK' || it.category === 'TH_DR'
+            ? `${it.symbol.replace('.BK', '')}.BK`
+            : it.symbol.replace('.', '-');
+        if (yS) nonCryptoMap.set(id, yS);
+      }
+      const uniqueYSyms = Array.from(new Set([...nonCryptoMap.values(), 'THB=X'])).slice(0, 20);
+      const yahooSparkPromise =
+        uniqueYSyms.length > 0
+          ? httpGetJson<any>(
+              `https://query1.finance.yahoo.com/v7/finance/spark?symbols=${encodeURIComponent(
+                uniqueYSyms.join(',')
+              )}&range=1d&interval=1m&_ts=${Date.now()}`,
+              {},
+              1600
+            )
+          : Promise.resolve({ ok: false, status: 0, data: null });
+
+      const sqSpotIds = rawIds.filter(
+        (id) => id === 'OANDA:XAUUSD' || id === 'OANDA:XAGUSD' || id.startsWith('FX:') || id.startsWith('OANDA:')
+      ).slice(0, 6);
+      const sqPromises = Promise.all(
+        sqSpotIds.map(async (id) => {
+          const it = universeById.get(id);
+          const pairRaw = it?.symbol || id.split(':')[1] || '';
+          if (!/^[A-Z]{6}$/.test(pairRaw)) return null;
+          const b = pairRaw.slice(0, 3);
+          const q = pairRaw.slice(3, 6);
+          const r = await httpGetJson<any[]>(
+            `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${b}/${q}?_ts=${Date.now()}`,
+            {},
+            1500
+          );
+          const p0 = r.ok && Array.isArray(r.data) ? r.data[0]?.spreadProfilePrices?.[0] : null;
+          if (p0 && typeof p0.bid === 'number' && typeof p0.ask === 'number' && p0.bid > 0) {
+            return { id, mid: (p0.bid + p0.ask) / 2 };
+          }
+          return null;
+        })
+      );
 
       const tvPromise =
         Date.now() > tvCooldownUntilMs && allTickers.length > 0
@@ -2865,11 +2914,56 @@ export async function handleStandaloneApi(
                 columns: ['close', 'change', 'premarket_close', 'premarket_change', 'postmarket_close', 'postmarket_change', 'high', 'low'],
               },
               {},
-              3000
+              1600
             )
           : Promise.resolve({ ok: false, status: 0, data: null });
 
-      const [tvRes, binRes] = await Promise.all([tvPromise, binancePromise]);
+      const [tvRes, binRes, ySparkRes, sqList] = await Promise.all([
+        tvPromise,
+        binancePromise,
+        yahooSparkPromise,
+        sqPromises,
+      ]);
+
+      const sqMap = new Map<string, number>();
+      for (const s of sqList || []) {
+        if (s && s.mid > 0) sqMap.set(s.id, s.mid);
+      }
+
+      const ySparkMap = new Map<
+        string,
+        {
+          price: number;
+          changePercent: number;
+          prePrice: number | null;
+          postPrice: number | null;
+          high: number | null;
+          low: number | null;
+        }
+      >();
+      if (ySparkRes.ok && Array.isArray(ySparkRes.data?.spark?.result)) {
+        for (const r of ySparkRes.data.spark.result) {
+          const sym = String(r?.symbol || '');
+          const meta = r?.response?.[0]?.meta;
+          const px = typeof meta?.regularMarketPrice === 'number' && meta.regularMarketPrice > 0 ? meta.regularMarketPrice : null;
+          if (!sym || !px) continue;
+          const prev =
+            typeof meta?.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
+              ? meta.chartPreviousClose
+              : typeof meta?.previousClose === 'number' && meta.previousClose > 0
+              ? meta.previousClose
+              : px;
+          const chg = prev > 0 ? ((px - prev) / prev) * 100 : 0;
+          ySparkMap.set(sym, {
+            price: px,
+            changePercent: chg,
+            prePrice: typeof meta?.preMarketPrice === 'number' && meta.preMarketPrice > 0 ? meta.preMarketPrice : null,
+            postPrice: typeof meta?.postMarketPrice === 'number' && meta.postMarketPrice > 0 ? meta.postMarketPrice : null,
+            high: typeof meta?.regularMarketDayHigh === 'number' && meta.regularMarketDayHigh > 0 ? meta.regularMarketDayHigh : null,
+            low: typeof meta?.regularMarketDayLow === 'number' && meta.regularMarketDayLow > 0 ? meta.regularMarketDayLow : null,
+          });
+        }
+      }
 
       if (binRes.ok && Array.isArray(binRes.data)) {
         for (const row of binRes.data) {
@@ -2926,9 +3020,34 @@ export async function handleStandaloneApi(
           continue;
         }
 
-        if (!d) continue;
-        const c = typeof d[0] === 'number' && d[0] > 0 ? Number(d[0].toFixed(dec)) : item.price;
-        const chg = typeof d[1] === 'number' ? Number(d[1].toFixed(2)) : item.changePercent;
+        if (!d) {
+          const sqMid = sqMap.get(id);
+          const ySym = nonCryptoMap.get(id);
+          const yTick = ySym ? ySparkMap.get(ySym) : undefined;
+          if (sqMid && sqMid > 0) {
+            const p = Number(sqMid.toFixed(dec));
+            const prevPx = item.price / (1 + (item.changePercent || 0) / 100);
+            const chg = prevPx > 0 ? Number((((p - prevPx) / prevPx) * 100).toFixed(2)) : item.changePercent;
+            item.price = p;
+            item.changePercent = chg;
+            quotes[id] = { price: p, changePercent: chg, extPrice: item.extPrice, extChangePercent: item.extChangePercent, extLabel: item.extLabel, dayHigh: item.dayHigh ?? null, dayLow: item.dayLow ?? null };
+          } else if (yTick) {
+            const p = Number(yTick.price.toFixed(dec));
+            const chg = Number(yTick.changePercent.toFixed(2));
+            item.price = p;
+            item.changePercent = chg;
+            if (yTick.high !== null) item.dayHigh = Number(yTick.high.toFixed(dec));
+            if (yTick.low !== null) item.dayLow = Number(yTick.low.toFixed(dec));
+            quotes[id] = { price: p, changePercent: chg, extPrice: item.extPrice, extChangePercent: item.extChangePercent, extLabel: item.extLabel, dayHigh: item.dayHigh ?? null, dayLow: item.dayLow ?? null };
+          }
+          continue;
+        }
+        const sqMid = sqMap.get(id);
+        const ySym = nonCryptoMap.get(id);
+        const yTick = ySym ? ySparkMap.get(ySym) : undefined;
+        const tvC = typeof d[0] === 'number' && d[0] > 0 ? Number(d[0].toFixed(dec)) : item.price;
+        const c = sqMid && sqMid > 0 ? Number(sqMid.toFixed(dec)) : (yTick && yTick.price > 0 && item.category !== 'GOLD' ? Number(yTick.price.toFixed(dec)) : tvC);
+        const chg = typeof d[1] === 'number' ? Number(d[1].toFixed(2)) : (yTick ? Number(yTick.changePercent.toFixed(2)) : item.changePercent);
         const preP = typeof d[2] === 'number' && d[2] > 0 ? Number(d[2].toFixed(dec)) : null;
         const preC = typeof d[3] === 'number' ? Number(d[3].toFixed(2)) : null;
         const postP = typeof d[4] === 'number' && d[4] > 0 ? Number(d[4].toFixed(dec)) : null;
@@ -3049,16 +3168,57 @@ export async function handleStandaloneApi(
         }
       }
 
-      if (!gotFresh && Date.now() > tvCooldownUntilMs) {
-        const tvRes = await httpPostJson<any>(
-          'https://scanner.tradingview.com/global/scan',
-          {
-            symbols: { tickers: [item.id] },
-            columns: ['close', 'change', 'premarket_close', 'premarket_change', 'postmarket_close', 'postmarket_change', 'high', 'low'],
-          },
+      const pairRaw = item.symbol || item.id.split(':')[1] || '';
+      const isSqSpot =
+        (item.id === 'OANDA:XAUUSD' || item.id === 'OANDA:XAGUSD' || item.category === 'FOREX') &&
+        /^[A-Z]{6}$/.test(pairRaw);
+      const ySym =
+        item.category === 'FOREX'
+          ? `${item.symbol}=X`
+          : item.category === 'CRYPTO'
+          ? `${item.symbol.replace(/USD$/i, '')}-USD`
+          : item.category === 'GOLD'
+          ? getMineralConfig(item.id)?.yahooSym || 'GC=F'
+          : item.category === 'TH_STOCK' || item.category === 'TH_DR'
+          ? `${item.symbol.replace('.BK', '')}.BK`
+          : item.symbol.replace('.', '-');
+      const yahooHost = Date.now() % 2 === 0 ? 'query1.finance.yahoo.com' : 'query2.finance.yahoo.com';
+
+      if (!gotFresh) {
+        const sqPromise = isSqSpot
+          ? httpGetJson<any[]>(
+              `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${pairRaw.slice(
+                0,
+                3
+              )}/${pairRaw.slice(3, 6)}?_ts=${Date.now()}`,
+              {},
+              1400
+            )
+          : Promise.resolve({ ok: false, status: 0, data: null });
+
+        const tvPromise =
+          Date.now() > tvCooldownUntilMs
+            ? httpPostJson<any>(
+                'https://scanner.tradingview.com/global/scan',
+                {
+                  symbols: { tickers: [item.id] },
+                  columns: ['close', 'change', 'premarket_close', 'premarket_change', 'postmarket_close', 'postmarket_change', 'high', 'low'],
+                },
+                {},
+                1500
+              )
+            : Promise.resolve({ ok: false, status: 0, data: null });
+
+        const yPromise = httpGetJson<any>(
+          `https://${yahooHost}/v8/finance/chart/${encodeURIComponent(
+            ySym
+          )}?range=1d&interval=1m&includePrePost=true&_ts=${Date.now()}`,
           {},
-          2800
+          1600
         );
+
+        const [sqRes, tvRes, yRes] = await Promise.all([sqPromise, tvPromise, yPromise]);
+
         if (tvRes.status === 429) {
           tvCooldownUntilMs = Date.now() + 30_000;
         } else if (tvRes.ok && tvRes.data) {
@@ -3075,29 +3235,29 @@ export async function handleStandaloneApi(
             gotFresh = true;
           }
         }
-      }
 
-      if (!gotFresh) {
-        const ySym =
-          item.category === 'FOREX'
-            ? `${item.symbol}=X`
-            : item.category === 'CRYPTO'
-            ? `${item.symbol.replace(/USD$/i, '')}-USD`
-            : item.category === 'GOLD'
-            ? getMineralConfig(item.id)?.yahooSym || 'GC=F'
-            : item.category === 'TH_STOCK' || item.category === 'TH_DR'
-            ? `${item.symbol.replace('.BK', '')}.BK`
-            : item.symbol.replace('.', '-');
-        const yRes = await httpGetJson<any>(
-          `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?range=1d&interval=1m&includePrePost=true`,
-          {},
-          2800
-        );
         const meta = yRes.data?.chart?.result?.[0]?.meta;
         if (meta?.regularMarketPrice > 0) {
-          livePrice = Number(Number(meta.regularMarketPrice).toFixed(pxDec));
-          const prev = Number(meta.chartPreviousClose || meta.previousClose || livePrice);
-          if (prev > 0) liveChangePct = Number((((livePrice - prev) / prev) * 100).toFixed(2));
+          const yPx = Number(Number(meta.regularMarketPrice).toFixed(pxDec));
+          const prev = Number(meta.chartPreviousClose || meta.previousClose || yPx);
+          if (!gotFresh || item.category !== 'GOLD') {
+            livePrice = yPx;
+            if (prev > 0) liveChangePct = Number((((yPx - prev) / prev) * 100).toFixed(2));
+            gotFresh = true;
+          }
+          if (dayHigh === null && meta?.regularMarketDayHigh > 0) dayHigh = Number(Number(meta.regularMarketDayHigh).toFixed(pxDec));
+          if (dayLow === null && meta?.regularMarketDayLow > 0) dayLow = Number(Number(meta.regularMarketDayLow).toFixed(pxDec));
+          if (preMarketPrice === null && meta?.preMarketPrice > 0) preMarketPrice = Number(Number(meta.preMarketPrice).toFixed(2));
+          if (postMarketPrice === null && meta?.postMarketPrice > 0) postMarketPrice = Number(Number(meta.postMarketPrice).toFixed(2));
+        }
+
+        const sqP0 = sqRes.ok && Array.isArray(sqRes.data) ? sqRes.data[0]?.spreadProfilePrices?.[0] : null;
+        if (sqP0 && typeof sqP0.bid === 'number' && typeof sqP0.ask === 'number' && sqP0.bid > 0) {
+          const mid = Number(((sqP0.bid + sqP0.ask) / 2).toFixed(pxDec));
+          const prevRef = livePrice / (1 + (liveChangePct || 0) / 100);
+          livePrice = mid;
+          if (prevRef > 0) liveChangePct = Number((((mid - prevRef) / prevRef) * 100).toFixed(2));
+          gotFresh = true;
         }
       }
 

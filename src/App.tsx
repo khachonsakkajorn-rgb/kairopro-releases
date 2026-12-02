@@ -121,7 +121,7 @@ export const App: React.FC = () => {
       localStorage.setItem('kairo_theme_mode', themeMode);
     } catch {}
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#080C12' : '#F4F6FA');
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0A0A0A' : '#F4F6FA');
     const metaApple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
     if (metaApple) metaApple.setAttribute('content', isDark ? 'black-translucent' : 'default');
   }, [themeMode]);
@@ -695,6 +695,7 @@ export const App: React.FC = () => {
       }
 
       inFlight = true;
+      const reqStart = Date.now();
       try {
         const res = await apiFetch(
           `/api/universe/live-batch?ids=${encodeURIComponent(ids.join(','))}&_ts=${Date.now()}`,
@@ -836,12 +837,14 @@ export const App: React.FC = () => {
       } finally {
         inFlight = false;
         if (active) {
-          timerId = setTimeout(tickLivePrices, 1000);
+          const elapsed = Date.now() - reqStart;
+          const nextDelay = Math.max(200, 950 - elapsed);
+          timerId = setTimeout(tickLivePrices, nextDelay);
         }
       }
     };
 
-    timerId = setTimeout(tickLivePrices, 1000);
+    timerId = setTimeout(tickLivePrices, 700);
     const onVisChange = () => {
       if (!document.hidden && !inFlight) {
         if (timerId) clearTimeout(timerId);
@@ -853,6 +856,81 @@ export const App: React.FC = () => {
       active = false;
       if (timerId) clearTimeout(timerId);
       document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, []);
+
+  // Sub-second live Binance WebSocket stream for all 250+ Crypto pairs (non-blocking)
+  useEffect(() => {
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let pending = new Map<string, { price: number; open: number }>();
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flush = () => {
+      flushTimer = null;
+      if (closed || pending.size === 0 || document.hidden) {
+        pending.clear();
+        return;
+      }
+      const snapshot = pending;
+      pending = new Map();
+      const tickMs = Date.now();
+
+      const applyCryptoPatch = (it: UniverseAssetItem): UniverseAssetItem => {
+        if (it.category !== 'CRYPTO') return it;
+        const symKey = `${it.symbol.replace(/USD$/i, '')}USDT`;
+        const p = snapshot.get(symKey);
+        if (!p) return it;
+        const dec = p.price >= 100 ? 2 : p.price >= 1 ? 3 : p.price >= 0.01 ? 4 : 6;
+        const px = Number(p.price.toFixed(dec));
+        const chg = p.open > 0 ? Number((((p.price - p.open) / p.open) * 100).toFixed(2)) : it.changePercent;
+        if (px === it.price && chg === it.changePercent) return it;
+        lastLiveTickRef.current.set(it.id, tickMs);
+        return { ...it, price: px, changePercent: chg };
+      };
+
+      setItems((prev) => {
+        let changed = false;
+        const next = prev.map((it) => {
+          const upd = applyCryptoPatch(it);
+          if (upd !== it) changed = true;
+          return upd;
+        });
+        return changed ? next : prev;
+      });
+      setSelectedAsset((prev) => (prev ? applyCryptoPatch(prev) : prev));
+    };
+
+    try {
+      ws = new WebSocket('wss://stream.binance.com:9443/ws/!miniTicker@arr');
+      ws.onmessage = (ev) => {
+        if (closed || document.hidden) return;
+        try {
+          const arr = JSON.parse(ev.data);
+          if (!Array.isArray(arr)) return;
+          for (const row of arr) {
+            const sym = String(row?.s || '');
+            if (!sym.endsWith('USDT')) continue;
+            const c = parseFloat(row.c);
+            const o = parseFloat(row.o);
+            if (Number.isFinite(c) && c > 0) {
+              pending.set(sym, { price: c, open: Number.isFinite(o) && o > 0 ? o : 0 });
+            }
+          }
+          if (!flushTimer && pending.size > 0) {
+            flushTimer = setTimeout(flush, 350);
+          }
+        } catch {}
+      };
+      ws.onerror = () => {};
+    } catch {}
+
+    return () => {
+      closed = true;
+      if (flushTimer) clearTimeout(flushTimer);
+      try {
+        ws?.close();
+      } catch {}
     };
   }, []);
 
