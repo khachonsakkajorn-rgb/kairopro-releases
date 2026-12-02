@@ -38,6 +38,9 @@ export function getAssetPriceDecimals(asset: {
     if (p >= 0.01) return 4;
     return 6;
   }
+  const absP = Math.abs(asset.price ?? 0);
+  if (absP > 0 && absP < 1) return 4;
+  if (asset.category === 'GOLD' && absP > 0 && absP < 15) return 3;
   return 2;
 }
 

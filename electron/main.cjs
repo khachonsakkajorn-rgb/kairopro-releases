@@ -552,6 +552,8 @@ function configureMarketCorsBypass() {
     'nfs.faireconomy.media',
     'cdn-nfs.faireconomy.media',
     'api.frankfurter.app',
+    'api.frankfurter.dev',
+    'ts-api.cnbc.com',
     'open.er-api.com',
     'github.com',
     'objects.githubusercontent.com',

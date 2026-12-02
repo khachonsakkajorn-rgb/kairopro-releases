@@ -1374,6 +1374,159 @@ function formatIntradayLabel(tsSec: number, includeDate: boolean): string {
   }
 }
 
+async function fetchBinanceKlinesStandalone(
+  symbol: string,
+  interval: string,
+  limit: number,
+  dec: number,
+  intraday: boolean,
+  withDate: boolean,
+  isLongTerm: boolean
+): Promise<RawCandle[]> {
+  const base = symbol.replace(/USD$/i, '').toUpperCase();
+  const bSym = `${base}USDT`;
+  const endpoints = [
+    `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(bSym)}&interval=${interval}&limit=${limit}`,
+    `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(bSym)}&interval=${interval}&limit=${limit}`,
+  ];
+  for (const url of endpoints) {
+    const bRes = await httpGetJson<any[]>(url, {}, 4500);
+    if (!bRes.ok || !Array.isArray(bRes.data) || bRes.data.length < 2) continue;
+    const rawCandles: RawCandle[] = bRes.data.map((r) => {
+      const tSec = Math.floor(Number(r[0]) / 1000);
+      return {
+        time: tSec,
+        dateStr: intraday
+          ? formatIntradayLabel(tSec, withDate)
+          : new Date(tSec * 1000).toISOString().slice(0, 10),
+        open: parseFloat(r[1]),
+        high: parseFloat(r[2]),
+        low: parseFloat(r[3]),
+        close: parseFloat(r[4]),
+        volume: parseFloat(r[5]) || 0,
+      };
+    });
+    const cleaned = sanitizeCandles(rawCandles, dec, intraday, isLongTerm, false);
+    if (cleaned.length >= 2) return cleaned;
+  }
+  return [];
+}
+
+async function fetchYahooChartStandalone(
+  ySym: string,
+  range: string,
+  interval: string,
+  dec: number,
+  intraday: boolean,
+  withDate: boolean,
+  isLongTerm: boolean,
+  isForex: boolean
+): Promise<RawCandle[]> {
+  const yRes = await httpGetJson<any>(
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+      ySym
+    )}?range=${range}&interval=${interval}`,
+    {},
+    6500
+  );
+  if (!yRes.ok || !yRes.data) return [];
+  const r0 = yRes.data?.chart?.result?.[0];
+  const tsArr: number[] = r0?.timestamp || [];
+  const q = r0?.indicators?.quote?.[0] || {};
+  const opens: (number | null)[] = q.open || [];
+  const highs: (number | null)[] = q.high || [];
+  const lows: (number | null)[] = q.low || [];
+  const closes: (number | null)[] = q.close || [];
+  const vols: (number | null)[] = q.volume || [];
+  const rawCandles: RawCandle[] = [];
+  for (let i = 0; i < tsArr.length; i++) {
+    const c = closes[i];
+    if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
+    const o = typeof opens[i] === 'number' && opens[i]! > 0 ? opens[i]! : c;
+    const h =
+      typeof highs[i] === 'number' && highs[i]! > 0
+        ? Math.max(highs[i]!, o, c)
+        : Math.max(o, c);
+    const l =
+      typeof lows[i] === 'number' && lows[i]! > 0
+        ? Math.min(lows[i]!, o, c)
+        : Math.min(o, c);
+    rawCandles.push({
+      time: tsArr[i],
+      dateStr: intraday
+        ? formatIntradayLabel(tsArr[i], withDate)
+        : new Date(tsArr[i] * 1000).toISOString().slice(0, 10),
+      open: o,
+      high: h,
+      low: l,
+      close: c,
+      volume: Number(vols[i]) || 0,
+    });
+  }
+  return sanitizeCandles(rawCandles, dec, intraday, isLongTerm, isForex);
+}
+
+async function fetchForexCrossYahooStandalone(
+  symbol: string,
+  range: string,
+  interval: string,
+  dec: number,
+  intraday: boolean,
+  withDate: boolean,
+  isLongTerm: boolean
+): Promise<RawCandle[]> {
+  const sym = symbol.toUpperCase();
+  if (sym === 'USDCNH') {
+    return fetchYahooChartStandalone('CNY=X', range, interval, dec, intraday, withDate, isLongTerm, true);
+  }
+  if (sym === 'CNYTHB') {
+    const [usdThb, usdCny] = await Promise.all([
+      fetchYahooChartStandalone('USDTHB=X', range, interval, 5, intraday, withDate, isLongTerm, true),
+      fetchYahooChartStandalone('CNY=X', range, interval, 5, intraday, withDate, isLongTerm, true),
+    ]);
+    if (usdThb.length >= 2 && usdCny.length >= 2) {
+      const cnyByKey = new Map<string, RawCandle>();
+      for (const c of usdCny) cnyByKey.set(c.dateStr || String(c.time), c);
+      const cross: RawCandle[] = [];
+      for (const t of usdThb) {
+        const c = cnyByKey.get(t.dateStr || String(t.time));
+        if (!c || c.close <= 0 || c.open <= 0 || c.high <= 0 || c.low <= 0) continue;
+        const open = t.open / c.open;
+        const close = t.close / c.close;
+        const high = Math.max(open, close, t.high / c.low);
+        const low = Math.min(open, close, t.low / c.high);
+        cross.push({
+          time: t.time,
+          dateStr: t.dateStr,
+          open,
+          high,
+          low,
+          close,
+          volume: 0,
+        });
+      }
+      return sanitizeCandles(cross, dec, intraday, isLongTerm, true);
+    }
+  }
+  return [];
+}
+
+function getYahooSymbolStandalone(item: UniverseAssetItem): string {
+  if (item.category === 'FOREX') return `${item.symbol}=X`;
+  if (item.category === 'CRYPTO') return `${item.symbol.replace(/USD$/i, '')}-USD`;
+  if (item.category === 'GOLD') return getMineralConfig(item.id)?.yahooSym || 'GC=F';
+  if (item.category === 'TH_STOCK' || item.category === 'TH_DR') return `${item.symbol}.BK`;
+  return item.symbol.replace(/\./g, '-');
+}
+
+function getChartDecimalsStandalone(item: UniverseAssetItem): number {
+  if (item.category === 'FOREX') return Math.max(5, item.priceDecimals ?? 5);
+  if (item.category === 'CRYPTO') return Math.max(2, item.priceDecimals ?? 2);
+  if (item.price > 0 && item.price < 1) return 4;
+  if (item.category === 'GOLD' && item.price > 0 && item.price < 15) return 3;
+  return 4;
+}
+
 async function fetchAssetCandlesForTimeframe(
   item: UniverseAssetItem,
   tfRaw: string
@@ -1386,7 +1539,10 @@ async function fetchAssetCandlesForTimeframe(
       const ytd = daily.filter((c) => c.dateStr.startsWith(yearPrefix));
       return ytd.length >= 2 ? ytd : daily.slice(-22);
     }
-    const barsMap: Record<string, number> = { '1M': 22, '3M': 65, '6M': 130, '1Y': 260 };
+    const isCrypto = item.category === 'CRYPTO';
+    const barsMap: Record<string, number> = isCrypto
+      ? { '1M': 30, '3M': 90, '6M': 180, '1Y': 365 }
+      : { '1M': 22, '3M': 65, '6M': 130, '1Y': 260 };
     return daily.slice(-(barsMap[tf] || 65));
   }
 
@@ -1394,116 +1550,171 @@ async function fetchAssetCandlesForTimeframe(
   const hit = tfChartCache.get(cacheKey);
   if (hit && hit.expiresAt > Date.now()) return hit.candles;
 
-  const ySym =
-    item.category === 'FOREX'
-      ? `${item.symbol}=X`
-      : item.category === 'CRYPTO'
-      ? `${item.symbol.replace(/USD$/i, '')}-USD`
-      : item.category === 'GOLD'
-      ? getMineralConfig(item.id)?.yahooSym || 'GC=F'
-      : item.category === 'TH_STOCK' || item.category === 'TH_DR'
-      ? `${item.symbol}.BK`
-      : item.symbol.replace(/\./g, '-');
-
+  const ySym = getYahooSymbolStandalone(item);
   const isFx = item.category === 'FOREX';
-  const cfg: Record<string, { range: string; interval: string; ttlMs: number; intraday: boolean; withDate: boolean; binanceInterval: string; binanceLimit: number }> = {
-    '1D': { range: '1d', interval: isFx ? '15m' : '5m', ttlMs: 30_000, intraday: true, withDate: false, binanceInterval: '5m', binanceLimit: 96 },
-    '5D': { range: '5d', interval: isFx ? '1h' : '15m', ttlMs: 60_000, intraday: true, withDate: true, binanceInterval: '30m', binanceLimit: 120 },
-    '1Y': { range: '1y', interval: '1d', ttlMs: 5 * 60_000, intraday: false, withDate: false, binanceInterval: '1d', binanceLimit: 365 },
-    '3Y': { range: '3y', interval: '1wk', ttlMs: 15 * 60_000, intraday: false, withDate: false, binanceInterval: '1w', binanceLimit: 156 },
-    '5Y': { range: '5y', interval: '1wk', ttlMs: 15 * 60_000, intraday: false, withDate: false, binanceInterval: '1w', binanceLimit: 260 },
-    '10Y': { range: '10y', interval: '1mo', ttlMs: 30 * 60_000, intraday: false, withDate: false, binanceInterval: '1M', binanceLimit: 120 },
-    MAX: { range: 'max', interval: '1mo', ttlMs: 30 * 60_000, intraday: false, withDate: false, binanceInterval: '1M', binanceLimit: 180 },
+  const cfg: Record<
+    string,
+    {
+      range: string;
+      interval: string;
+      ttlMs: number;
+      intraday: boolean;
+      withDate: boolean;
+      tfKind: 'intraday' | 'daily' | 'weekly' | 'monthly';
+      binanceInterval: string;
+      binanceLimit: number;
+    }
+  > = {
+    '1D': {
+      range: '1d',
+      interval: isFx ? '15m' : '5m',
+      ttlMs: 30_000,
+      intraday: true,
+      withDate: false,
+      tfKind: 'intraday',
+      binanceInterval: '5m',
+      binanceLimit: 144,
+    },
+    '5D': {
+      range: '5d',
+      interval: isFx ? '1h' : '15m',
+      ttlMs: 60_000,
+      intraday: true,
+      withDate: true,
+      tfKind: 'intraday',
+      binanceInterval: '30m',
+      binanceLimit: 240,
+    },
+    '3Y': {
+      range: '3y',
+      interval: '1wk',
+      ttlMs: 15 * 60_000,
+      intraday: false,
+      withDate: false,
+      tfKind: 'weekly',
+      binanceInterval: '1w',
+      binanceLimit: 156,
+    },
+    '5Y': {
+      range: '5y',
+      interval: '1wk',
+      ttlMs: 15 * 60_000,
+      intraday: false,
+      withDate: false,
+      tfKind: 'weekly',
+      binanceInterval: '1w',
+      binanceLimit: 260,
+    },
+    '10Y': {
+      range: '10y',
+      interval: '1mo',
+      ttlMs: 30 * 60_000,
+      intraday: false,
+      withDate: false,
+      tfKind: 'monthly',
+      binanceInterval: '1M',
+      binanceLimit: 120,
+    },
+    MAX: {
+      range: 'max',
+      interval: '1mo',
+      ttlMs: 30 * 60_000,
+      intraday: false,
+      withDate: false,
+      tfKind: 'monthly',
+      binanceInterval: '1M',
+      binanceLimit: 180,
+    },
   };
-  const spec = cfg[tf] || cfg['1Y'];
-  const dec =
-    item.category === 'FOREX'
-      ? Math.max(5, item.priceDecimals ?? 5)
-      : item.category === 'CRYPTO'
-      ? Math.max(2, item.priceDecimals ?? 2)
-      : 4;
+  const spec = cfg[tf] || cfg['3Y'];
+  const dec = getChartDecimalsStandalone(item);
+  const isLongTf = tf === '3Y' || tf === '5Y' || tf === '10Y' || tf === 'MAX';
+  const maxJumpPct = item.category === 'GOLD' ? 0.025 : 0.12;
 
-  // Crypto: Institutional Binance Klines API for accurate real-time OHLCV candlesticks
+  // 1) Crypto: Binance Klines first
   if (item.category === 'CRYPTO') {
-    const bSym = `${item.symbol.replace(/USD$/i, '')}USDT`;
-    const bRes = await httpGetJson<any[]>(
-      `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(bSym)}&interval=${spec.binanceInterval}&limit=${spec.binanceLimit}`,
-      {},
-      4500
+    const bCandles = await fetchBinanceKlinesStandalone(
+      item.symbol,
+      spec.binanceInterval,
+      spec.binanceLimit,
+      dec,
+      spec.intraday,
+      spec.withDate,
+      isLongTf
     );
-    if (bRes.ok && Array.isArray(bRes.data) && bRes.data.length >= 2) {
-      const rawCandles: RawCandle[] = bRes.data.map((r) => {
-        const tSec = Math.floor(Number(r[0]) / 1000);
-        return {
-          time: tSec,
-          dateStr: spec.intraday
-            ? formatIntradayLabel(tSec, spec.withDate)
-            : new Date(tSec * 1000).toISOString().slice(0, 10),
-          open: parseFloat(r[1]),
-          high: parseFloat(r[2]),
-          low: parseFloat(r[3]),
-          close: parseFloat(r[4]),
-          volume: parseFloat(r[5]) || 0,
-        };
+    if (bCandles.length >= 2) {
+      const merged = mergeLiveTickIntoCandles(bCandles, item.price, dec, null, null, null, {
+        timeframeKind: spec.tfKind,
+        maxJumpPct,
       });
-      const cleaned = sanitizeCandles(rawCandles, dec, spec.intraday);
-      if (cleaned.length >= 2) {
-        mergeLiveTickIntoCandles(cleaned, item.price, dec, null, null, null);
-        tfChartCache.set(cacheKey, { expiresAt: Date.now() + spec.ttlMs, candles: cleaned });
-        return cleaned;
-      }
+      tfChartCache.set(cacheKey, { expiresAt: Date.now() + spec.ttlMs, candles: merged });
+      return merged;
     }
   }
 
-  const yRes = await httpGetJson<any>(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?range=${spec.range}&interval=${spec.interval}`,
-    {},
-    6500
+  // 2) Primary Yahoo Finance OHLCV
+  let candles = await fetchYahooChartStandalone(
+    ySym,
+    spec.range,
+    spec.interval,
+    dec,
+    spec.intraday,
+    spec.withDate,
+    isLongTf,
+    isFx
   );
-  if (yRes.ok && yRes.data) {
-    const r0 = yRes.data?.chart?.result?.[0];
-    const tsArr: number[] = r0?.timestamp || [];
-    const q = r0?.indicators?.quote?.[0] || {};
-    const opens: (number | null)[] = q.open || [];
-    const highs: (number | null)[] = q.high || [];
-    const lows: (number | null)[] = q.low || [];
-    const closes: (number | null)[] = q.close || [];
-    const vols: (number | null)[] = q.volume || [];
-    const rawCandles: RawCandle[] = [];
-    for (let i = 0; i < tsArr.length; i++) {
-      const c = closes[i];
-      if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
-      const o = typeof opens[i] === 'number' && opens[i]! > 0 ? opens[i]! : c;
-      const h = typeof highs[i] === 'number' && highs[i]! > 0 ? Math.max(highs[i]!, o, c) : Math.max(o, c);
-      const l = typeof lows[i] === 'number' && lows[i]! > 0 ? Math.min(lows[i]!, o, c) : Math.min(o, c);
-      rawCandles.push({
-        time: tsArr[i],
-        dateStr: spec.intraday
-          ? formatIntradayLabel(tsArr[i], spec.withDate)
-          : new Date(tsArr[i] * 1000).toISOString().slice(0, 10),
-        open: o,
-        high: h,
-        low: l,
-        close: c,
-        volume: Number(vols[i]) || 0,
-      });
-    }
-    const isLongTf = tf === '3Y' || tf === '5Y' || tf === '10Y' || tf === 'MAX';
-    const candles = sanitizeCandles(rawCandles, dec, spec.intraday, isLongTf);
-    if (candles.length >= 2) {
-      mergeLiveTickIntoCandles(
-        candles,
-        item.price,
-        dec,
-        spec.intraday ? null : item.openPrice,
-        spec.intraday ? null : item.dayHigh,
-        spec.intraday ? null : item.dayLow
+
+  // 2a) Weekend/holiday 1D recovery
+  if (tf === '1D' && candles.length < 4) {
+    const fiveD = await fetchYahooChartStandalone(
+      ySym,
+      '5d',
+      isFx ? '15m' : '5m',
+      dec,
+      true,
+      false,
+      false,
+      isFx
+    );
+    if (fiveD.length >= 2) {
+      const lastDay = new Date(fiveD[fiveD.length - 1].time * 1000).toISOString().slice(0, 10);
+      const lastSession = fiveD.filter(
+        (c) => new Date(c.time * 1000).toISOString().slice(0, 10) === lastDay
       );
-      tfChartCache.set(cacheKey, { expiresAt: Date.now() + spec.ttlMs, candles });
-      return candles;
+      candles = lastSession.length >= 4 ? lastSession : fiveD.slice(-78);
     }
   }
-  return fetchAssetDailyCandles(item);
+
+  // 2b) Young IPO / newly listed DR recovery on 10Y/MAX
+  if ((tf === '10Y' || tf === 'MAX') && candles.length < 6) {
+    const wk = await fetchYahooChartStandalone(ySym, 'max', '1wk', dec, false, false, true, isFx);
+    if (wk.length > candles.length) candles = wk;
+  }
+
+  // 2c) Forex broken 1-bar Yahoo ticker cross-rate recovery (CNYTHB, USDCNH)
+  if (isFx && candles.length < 5) {
+    const fxCross = await fetchForexCrossYahooStandalone(
+      item.symbol,
+      spec.range,
+      spec.interval,
+      dec,
+      spec.intraday,
+      spec.withDate,
+      isLongTf
+    );
+    if (fxCross.length > candles.length) candles = fxCross;
+  }
+
+  if (candles.length >= 2) {
+    const merged = mergeLiveTickIntoCandles(candles, item.price, dec, null, null, null, {
+      timeframeKind: spec.tfKind,
+      maxJumpPct,
+    });
+    tfChartCache.set(cacheKey, { expiresAt: Date.now() + spec.ttlMs, candles: merged });
+    return merged;
+  }
+
+  return [];
 }
 
 // ── Detail Fetchers (Candles, News, Holders, Profile, Snapshot, Dividends) ──
@@ -1518,63 +1729,35 @@ async function fetchAssetDailyCandles(item: UniverseAssetItem): Promise<RawCandl
   const hit = chartCache.get(item.id);
   if (hit && hit.expiresAt > Date.now()) return hit.candles;
 
-  const ySym =
-    item.category === 'FOREX'
-      ? `${item.symbol}=X`
-      : item.category === 'CRYPTO'
-      ? `${item.symbol.replace(/USD$/i, '')}-USD`
-      : item.category === 'GOLD'
-      ? getMineralConfig(item.id)?.yahooSym || 'GC=F'
-      : item.category === 'TH_STOCK' || item.category === 'TH_DR'
-      ? `${item.symbol}.BK`
-      : item.symbol.replace(/\./g, '-');
-  const dec = item.category === 'FOREX' ? Math.max(4, item.priceDecimals ?? 4) : 4;
-
-  // Primary for Forex (and reliable global backup): Yahoo Finance 1Y Daily OHLC
-  const tryYahoo = async (): Promise<RawCandle[]> => {
-    const yRes = await httpGetJson<any>(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?range=1y&interval=1d`,
-      {},
-      6000
-    );
-    if (!yRes.ok || !yRes.data) return [];
-    const r0 = yRes.data?.chart?.result?.[0];
-    const tsArr: number[] = r0?.timestamp || [];
-    const q = r0?.indicators?.quote?.[0] || {};
-    const opens: (number | null)[] = q.open || [];
-    const highs: (number | null)[] = q.high || [];
-    const lows: (number | null)[] = q.low || [];
-    const closes: (number | null)[] = q.close || [];
-    const vols: (number | null)[] = q.volume || [];
-    const rawDaily: RawCandle[] = [];
-    for (let i = 0; i < tsArr.length; i++) {
-      const c = closes[i];
-      if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
-      const o = typeof opens[i] === 'number' && opens[i]! > 0 ? opens[i]! : c;
-      const h = typeof highs[i] === 'number' && highs[i]! > 0 ? Math.max(highs[i]!, o, c) : Math.max(o, c);
-      const l = typeof lows[i] === 'number' && lows[i]! > 0 ? Math.min(lows[i]!, o, c) : Math.min(o, c);
-      rawDaily.push({
-        time: tsArr[i],
-        dateStr: new Date(tsArr[i] * 1000).toISOString().slice(0, 10),
-        open: o,
-        high: h,
-        low: l,
-        close: c,
-        volume: Number(vols[i]) || 0,
-      });
-    }
-    return sanitizeCandles(rawDaily, dec, false, false);
-  };
-
+  const isFx = item.category === 'FOREX';
+  const dec = getChartDecimalsStandalone(item);
+  const maxJumpPct = item.category === 'GOLD' ? 0.025 : 0.12;
   let candles: RawCandle[] = [];
-  if (item.category === 'FOREX') {
-    candles = await tryYahoo();
-  } else {
-    let cnbcSym = item.symbol;
-    if (item.category === 'GOLD') cnbcSym = 'XAU=';
-    else if (item.category === 'TH_STOCK' || item.category === 'TH_DR') cnbcSym = `${item.symbol}-TH`;
-    else cnbcSym = item.symbol.replace(/\./g, "'");
 
+  // 1) Crypto: Binance 1D Klines FIRST (365 true 24/7 daily candles!)
+  if (item.category === 'CRYPTO') {
+    candles = await fetchBinanceKlinesStandalone(item.symbol, '1d', 365, dec, false, false, false);
+  }
+
+  // 2) Primary Yahoo Finance 1Y Daily OHLCV (ALL asset classes including all 18 Commodities!)
+  if (candles.length < 5) {
+    const ySym = getYahooSymbolStandalone(item);
+    const yCandles = await fetchYahooChartStandalone(ySym, '1y', '1d', dec, false, false, false, isFx);
+    if (yCandles.length > candles.length) candles = yCandles;
+  }
+
+  // 2b) Forex broken 1-bar Yahoo ticker cross-rate recovery (CNYTHB, USDCNH)
+  if (isFx && candles.length < 5) {
+    const fxCross = await fetchForexCrossYahooStandalone(item.symbol, '1y', '1d', dec, false, false, false);
+    if (fxCross.length > candles.length) candles = fxCross;
+  }
+
+  // 3) Secondary CNBC fallback ONLY for Stocks / ETFs / TH / DR (NEVER Commodities/Crypto/Forex!)
+  if (candles.length < 5 && item.category !== 'GOLD' && item.category !== 'CRYPTO' && item.category !== 'FOREX') {
+    const cnbcSym =
+      item.category === 'TH_STOCK' || item.category === 'TH_DR'
+        ? `${item.symbol}-TH`
+        : item.symbol.replace(/\./g, "'");
     const end = new Date();
     end.setDate(end.getDate() + 2);
     const start = new Date();
@@ -1586,6 +1769,7 @@ async function fetchAssetDailyCandles(item: UniverseAssetItem): Promise<RawCandl
     const cnbcRes = await httpGetJson<any>(url, {}, 6000);
     if (cnbcRes.ok && cnbcRes.data) {
       const bars: any[] = cnbcRes.data?.barData?.priceBars || [];
+      const rawCnbc: RawCandle[] = [];
       for (const b of bars) {
         const c = parseFloat(b.close);
         if (Number.isNaN(c) || c <= 0) continue;
@@ -1595,71 +1779,36 @@ async function fetchAssetDailyCandles(item: UniverseAssetItem): Promise<RawCandl
           rawDate.length >= 8
             ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
             : new Date(ms).toISOString().slice(0, 10);
-        candles.push({
+        rawCnbc.push({
           time: Math.floor(ms / 1000),
           dateStr,
-          open: Number((parseFloat(b.open) || c).toFixed(4)),
-          high: Number((parseFloat(b.high) || c).toFixed(4)),
-          low: Number((parseFloat(b.low) || c).toFixed(4)),
-          close: Number(c.toFixed(4)),
+          open: parseFloat(b.open) || c,
+          high: parseFloat(b.high) || c,
+          low: parseFloat(b.low) || c,
+          close: c,
           volume: Number(b.volume) || 0,
         });
       }
-    }
-    if (candles.length === 0) {
-      candles = await tryYahoo();
+      const cleanedCnbc = sanitizeCandles(rawCnbc, dec, false, false, false);
+      if (cleanedCnbc.length > candles.length) candles = cleanedCnbc;
     }
   }
 
   if (candles.length > 0) {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const liveP = Number(item.price.toFixed(dec));
-    if (candles[candles.length - 1].dateStr === todayStr) {
-      candles[candles.length - 1].close = liveP;
-      candles[candles.length - 1].high = Math.max(candles[candles.length - 1].high, liveP);
-      candles[candles.length - 1].low = Math.min(candles[candles.length - 1].low, liveP);
-    } else {
-      candles.push({
-        time: Math.floor(Date.now() / 1000),
-        dateStr: todayStr,
-        open: candles[candles.length - 1].close,
-        high: Math.max(candles[candles.length - 1].close, liveP),
-        low: Math.min(candles[candles.length - 1].close, liveP),
-        close: liveP,
-        volume: 0,
-      });
-    }
-    chartCache.set(item.id, { expiresAt: Date.now() + 5 * 60 * 1000, candles });
-    return candles;
+    const merged = mergeLiveTickIntoCandles(
+      candles,
+      item.price,
+      dec,
+      item.openPrice,
+      item.dayHigh,
+      item.dayLow,
+      { timeframeKind: 'daily', maxJumpPct }
+    );
+    chartCache.set(item.id, { expiresAt: Date.now() + 5 * 60 * 1000, candles: merged });
+    return merged;
   }
 
-  const anchors = [
-    item.signal.sma200 || item.price,
-    item.signal.ema50 || item.price,
-    item.signal.ema20 || item.price,
-    item.price,
-  ];
-  const fallbackDec = item.priceDecimals ?? 2;
-  const fallback: RawCandle[] = [];
-  const totalDays = 65;
-  for (let i = 0; i < totalDays; i++) {
-    const t = i / (totalDays - 1);
-    const seg = t * (anchors.length - 1);
-    const idx = Math.min(anchors.length - 2, Math.floor(seg));
-    const frac = seg - idx;
-    const val = Number((anchors[idx] * (1 - frac) + anchors[idx + 1] * frac).toFixed(fallbackDec));
-    const d = new Date(Date.now() - (totalDays - 1 - i) * 86400000);
-    fallback.push({
-      time: Math.floor(d.getTime() / 1000),
-      dateStr: d.toISOString().slice(0, 10),
-      open: val,
-      high: val,
-      low: val,
-      close: val,
-      volume: 0,
-    });
-  }
-  return fallback;
+  return [];
 }
 
 function classifyHeadlineSentiment(title: string): 'POSITIVE' | 'NEGATIVE' | 'NEUTRAL' {

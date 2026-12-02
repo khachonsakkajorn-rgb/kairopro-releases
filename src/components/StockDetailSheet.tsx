@@ -286,10 +286,16 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   );
 
   const prevAssetId = useRef(asset.id);
+  const tfCacheAtRef = useRef<Record<string, number>>({});
   useEffect(() => {
     if (prevAssetId.current !== asset.id) {
+      if (tfAbortRef.current) tfAbortRef.current.abort();
+      tfCacheAtRef.current = {};
       setDailyCandles([]);
       setTfCandlesMap({});
+      setLoadingTfChart(false);
+      setHoverPrice(null);
+      setHoverLabel(null);
       setNews([]);
       setTranslatedTitles({});
       setTranslateNews(true);
@@ -326,7 +332,15 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
 
       const isDailyWindow =
         tf === '1M' || tf === '3M' || tf === '6M' || tf === 'YTD' || tf === '1Y';
-      if (isDailyWindow || tfCandlesMap[tf]) return;
+      const ttlMs = tf === '1D' ? 30_000 : tf === '5D' ? 60_000 : 5 * 60_000;
+      const cachedAt = tfCacheAtRef.current[tf] || 0;
+      const isFreshCache = Boolean(tfCandlesMap[tf]?.length) && Date.now() - cachedAt < ttlMs;
+
+      if (isDailyWindow || isFreshCache) {
+        if (tfAbortRef.current) tfAbortRef.current.abort();
+        setLoadingTfChart(false);
+        return;
+      }
 
       if (tfAbortRef.current) tfAbortRef.current.abort();
       const ctrl = new AbortController();
@@ -339,7 +353,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       )
         .then((r) => (r.ok ? r.json() : null))
         .then((json) => {
-          if (!ctrl.signal.aborted && Array.isArray(json?.candles) && json.candles.length > 0) {
+          if (!ctrl.signal.aborted && Array.isArray(json?.candles)) {
+            tfCacheAtRef.current[tf] = Date.now();
             setTfCandlesMap((prev) => ({ ...prev, [tf]: json.candles }));
           }
         })
@@ -561,7 +576,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const liveMainPrice = liveExtQuote?.price ?? asset.price;
   const liveMainChangePct = liveExtQuote?.changePercent ?? asset.changePercent;
 
-  const activeCandles = useMemo(() => {
+  const cleanedBaseCandles = useMemo(() => {
     const isDailyWindow =
       timeframe === '1M' ||
       timeframe === '3M' ||
@@ -569,24 +584,38 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       timeframe === 'YTD' ||
       timeframe === '1Y';
     const isIntraday = timeframe === '1D' || timeframe === '5D';
-    const isLongTerm = timeframe === '3Y' || timeframe === '5Y' || timeframe === '10Y' || timeframe === 'MAX';
-    const base = isDailyWindow ? dailyCandles : tfCandlesMap[timeframe] || dailyCandles;
+    const isLongTerm =
+      timeframe === '3Y' || timeframe === '5Y' || timeframe === '10Y' || timeframe === 'MAX';
+    const base = isDailyWindow ? dailyCandles : tfCandlesMap[timeframe] || [];
     if (!base || base.length === 0) return [];
     const dec = getAssetPriceDecimals(asset);
-    const cleaned = sanitizeCandles(base, dec, isIntraday, isLongTerm);
-    if (cleaned.length === 0) return [];
+    return sanitizeCandles(base, dec, isIntraday, isLongTerm, asset.category === 'FOREX');
+  }, [timeframe, dailyCandles, tfCandlesMap, asset]);
+
+  const activeCandles = useMemo(() => {
+    if (cleanedBaseCandles.length === 0) return [];
+    const dec = getAssetPriceDecimals(asset);
+    const timeframeKind =
+      timeframe === '1D' || timeframe === '5D'
+        ? 'intraday'
+        : timeframe === '3Y' || timeframe === '5Y'
+        ? 'weekly'
+        : timeframe === '10Y' || timeframe === 'MAX'
+        ? 'monthly'
+        : 'daily';
+    const maxJumpPct = asset.category === 'GOLD' ? 0.025 : 0.12;
     return mergeLiveTickIntoCandles(
-      [...cleaned],
+      cleanedBaseCandles,
       liveMainPrice,
       dec,
-      isIntraday ? null : marketSnapshot?.open ?? asset.openPrice ?? null,
-      isIntraday ? null : marketSnapshot?.dayHigh ?? asset.dayHigh ?? null,
-      isIntraday ? null : marketSnapshot?.dayLow ?? asset.dayLow ?? null
+      timeframeKind === 'daily' ? marketSnapshot?.open ?? asset.openPrice ?? null : null,
+      timeframeKind === 'daily' ? marketSnapshot?.dayHigh ?? asset.dayHigh ?? null : null,
+      timeframeKind === 'daily' ? marketSnapshot?.dayLow ?? asset.dayLow ?? null : null,
+      { timeframeKind, maxJumpPct }
     );
   }, [
+    cleanedBaseCandles,
     timeframe,
-    dailyCandles,
-    tfCandlesMap,
     liveMainPrice,
     asset,
     marketSnapshot?.open,
@@ -1020,6 +1049,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
             })()}
 
             <InteractiveChart
+              key={asset.id}
               asset={asset}
               candles={activeCandles}
               activePlan={activePlan}
