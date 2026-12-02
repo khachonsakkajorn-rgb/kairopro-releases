@@ -530,7 +530,7 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                         y1={y}
                         x2={chartW - padR}
                         y2={y}
-                        stroke="#1E293B"
+                        stroke="var(--kairo-svg-grid-fx)"
                         strokeWidth="1"
                       />
                     ))}
@@ -541,8 +541,8 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                       y1={chart.avg90Y}
                       x2={chartW - padR}
                       y2={chart.avg90Y}
-                      stroke="#38BDF8"
-                      strokeOpacity="0.6"
+                      stroke="var(--kairo-svg-sky)"
+                      strokeOpacity="0.58"
                       strokeWidth="1.4"
                       strokeDasharray="5 4"
                     />
@@ -550,7 +550,7 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                     <polygon points={chart.areaStr} fill="url(#fx-pro-grad)" />
                     <polyline
                       fill="none"
-                      stroke="#5DF591"
+                      stroke="var(--kairo-svg-accent-fx)"
                       strokeWidth="2.6"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -563,8 +563,8 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                         cx={chart.peakPt.x}
                         cy={chart.peakPt.y}
                         r="4.5"
-                        fill="#FB7185"
-                        stroke="#0D131D"
+                        fill="var(--kairo-svg-danger)"
+                        stroke="var(--kairo-svg-stroke-white)"
                         strokeWidth="2"
                       />
                     )}
@@ -573,8 +573,8 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                         cx={chart.troughPt.x}
                         cy={chart.troughPt.y}
                         r="4.5"
-                        fill="#5DF591"
-                        stroke="#0D131D"
+                        fill="var(--kairo-svg-accent)"
+                        stroke="var(--kairo-svg-stroke-white)"
                         strokeWidth="2"
                       />
                     )}
@@ -584,15 +584,15 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                           cx={chart.lastPt.x}
                           cy={chart.lastPt.y}
                           r="9"
-                          fill="#5DF591"
-                          fillOpacity="0.22"
+                          fill="var(--kairo-svg-accent-fx)"
+                          fillOpacity="0.2"
                         />
                         <circle
                           cx={chart.lastPt.x}
                           cy={chart.lastPt.y}
                           r="4.8"
-                          fill="#5DF591"
-                          stroke="#0D131D"
+                          fill="var(--kairo-svg-accent-fx)"
+                          stroke="var(--kairo-svg-stroke-white)"
                           strokeWidth="2.2"
                         />
                       </g>
@@ -605,7 +605,7 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                           y1={8}
                           x2={activePoint.x}
                           y2={chartH - 8}
-                          stroke="rgba(148,163,184,0.35)"
+                          stroke="var(--kairo-svg-crosshair)"
                           strokeWidth="1.2"
                           strokeDasharray="3 3"
                         />
@@ -613,8 +613,8 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                           cx={activePoint.x}
                           cy={activePoint.y}
                           r="6"
-                          fill="#5DF591"
-                          stroke="#0D131D"
+                          fill="var(--kairo-svg-accent-fx)"
+                          stroke="var(--kairo-svg-stroke-white)"
                           strokeWidth="2.5"
                         />
                       </g>

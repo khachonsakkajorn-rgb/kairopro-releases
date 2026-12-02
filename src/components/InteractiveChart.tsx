@@ -361,7 +361,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               y1={g.y}
               x2={boxWidth - padRight}
               y2={g.y}
-              stroke="#1E293B"
+              stroke="var(--kairo-svg-grid-fx)"
               strokeWidth="1"
             />
           ))}
@@ -464,8 +464,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               cx={chartData.peakPt.x}
               cy={chartData.peakPt.y}
               r="4.5"
-              fill="#00C853"
-              stroke="#0D131D"
+              fill="#00B843"
+              stroke="var(--kairo-svg-stroke-white)"
               strokeWidth="2"
             />
           )}
@@ -474,8 +474,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               cx={chartData.troughPt.x}
               cy={chartData.troughPt.y}
               r="4.5"
-              fill="#FB7185"
-              stroke="#0D131D"
+              fill="var(--kairo-svg-danger)"
+              stroke="var(--kairo-svg-stroke-white)"
               strokeWidth="2"
             />
           )}
@@ -488,14 +488,14 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                 cy={chartData.lastPt.y}
                 r="9"
                 fill={strokeColor}
-                fillOpacity="0.22"
+                fillOpacity="0.2"
               />
               <circle
                 cx={chartData.lastPt.x}
                 cy={chartData.lastPt.y}
                 r="4.8"
                 fill={strokeColor}
-                stroke="#0D131D"
+                stroke="var(--kairo-svg-stroke-white)"
                 strokeWidth="2.2"
               />
             </g>
@@ -509,7 +509,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                 y1={8}
                 x2={activePoint.x}
                 y2={chartH - 8}
-                stroke="rgba(148,163,184,0.35)"
+                stroke="var(--kairo-svg-crosshair)"
                 strokeWidth="1.2"
                 strokeDasharray="3 3"
               />
@@ -518,7 +518,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                 cy={activePoint.y}
                 r="6"
                 fill={strokeColor}
-                stroke="#0D131D"
+                stroke="var(--kairo-svg-stroke-white)"
                 strokeWidth="2.5"
               />
             </g>

@@ -1,12 +1,13 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.1",
-  "releasedAt": "2026-12-02T02:23:26.969Z",
+  "version": "1.0.2",
+  "releasedAt": "2026-12-02T02:32:56.569Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.1",
-  "winAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.1/KairoPro-1.0.1-Windows.exe",
-  "macAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.1/KairoPro-1.0.1-macOS.dmg",
+  "downloadUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.2",
+  "winAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.2/KairoPro-1.0.2-Windows.exe",
+  "macAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.2/KairoPro-1.0.2-macOS.dmg",
   "notesThai": [
+    "ปุ่มสลับโหมด ธีมขาว / ธีมมืด (คงดีไซน์เดิมทั้งหมด + คงการ์ดข่าวเดิม) + แปลข่าวไทยอัตโนมัติ + โซนตลาดฟอเร็กซ์ 4 Sessions + ราคาเรียลไทม์ 1 วินาที + แก้ภาษาตัวติดตั้ง Windows",
     "ธีมมืดทั้งแอป (คงส่วนข่าวเดิม) + แปลข่าวไทยอัตโนมัติ + โซนตลาดฟอเร็กซ์ 4 Sessions + ราคาเรียลไทม์ 1 วินาที + แก้ภาษาตัวติดตั้ง Windows",
     "เวอร์ชันเปิดตัว KairoPro แอปเดสก์ท็อปวิเคราะห์ตลาดโลกแบบเรียลไทม์ (Windows .exe & macOS .dmg)",
     "ไฟล์ติดตั้งแบบง่ายเพียง 2 ไฟล์: Windows (.exe) และ macOS Universal (.dmg รองรับทั้ง Apple Silicon และ Intel)",

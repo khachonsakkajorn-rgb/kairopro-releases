@@ -12,6 +12,8 @@ import {
   X,
   Loader2,
   ArrowUpCircle,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { DEFAULT_USD_THB_RATE } from './data/stocks';
 import { APP_VERSION } from './data/appVersion';
@@ -103,6 +105,26 @@ export const App: React.FC = () => {
     } catch {}
     return 'USD';
   });
+  const [themeMode, setThemeMode] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('kairo_theme_mode') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    const isDark = themeMode === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.dataset.theme = themeMode;
+    try {
+      localStorage.setItem('kairo_theme_mode', themeMode);
+    } catch {}
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#080C12' : '#F4F6FA');
+    const metaApple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (metaApple) metaApple.setAttribute('content', isDark ? 'black-translucent' : 'default');
+  }, [themeMode]);
 
   // Universe Query Filters
   const [query, setQuery] = useState<string>('');
@@ -1197,6 +1219,26 @@ export const App: React.FC = () => {
               <span className="hidden sm:inline">v{APP_VERSION}</span>
               {hasAppUpdate && (
                 <span className="w-2 h-2 rounded-full bg-[#00C853] animate-pulse" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              className="h-9 px-2.5 sm:px-3 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[#475569] hover:text-[#111111] text-[11px] font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+              title={themeMode === 'dark' ? 'สลับเป็นธีมสว่าง (กลางวัน)' : 'สลับเป็นธีมมืด (กลางคืน)'}
+              aria-label={themeMode === 'dark' ? 'สลับเป็นธีมสว่าง' : 'สลับเป็นธีมมืด'}
+            >
+              {themeMode === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  <span className="hidden md:inline">ธีมขาว</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[#475569]" />
+                  <span className="hidden md:inline">ธีมมืด</span>
+                </>
               )}
             </button>
 
