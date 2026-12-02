@@ -8,6 +8,7 @@ import {
   Loader2,
   Lock,
   RefreshCw,
+  Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import { RawCandle, Timeframe, TimeframeTradePlan, UniverseAssetItem } from '../types';
@@ -43,6 +44,43 @@ const TIMEFRAMES: { id: Timeframe; label: string }[] = [
   { id: 'MAX', label: 'MAX' },
 ];
 
+/**
+ * Aggregates raw candles into true composite OHLCV candles when there are more bars
+ * than can fit crisply without overlapping (e.g., 250-400 bars on 1Y/5Y/MAX or mobile).
+ * Preserves 100% real Open (first), High (max), Low (min), Close (last), Volume (sum).
+ */
+function aggregateOHLCV(bars: RawCandle[], maxBars: number): RawCandle[] {
+  if (bars.length <= maxBars || maxBars < 10) return bars;
+  const bucketSize = Math.ceil(bars.length / maxBars);
+  const out: RawCandle[] = [];
+  for (let i = 0; i < bars.length; i += bucketSize) {
+    const chunk = bars.slice(i, i + bucketSize);
+    const first = chunk[0];
+    const last = chunk[chunk.length - 1];
+    let hi = -Infinity;
+    let lo = Infinity;
+    let vol = 0;
+    for (const b of chunk) {
+      const o = b.open > 0 ? b.open : b.close;
+      const h = b.high > 0 ? Math.max(b.high, o, b.close) : Math.max(o, b.close);
+      const l = b.low > 0 ? Math.min(b.low, o, b.close) : Math.min(o, b.close);
+      if (h > hi) hi = h;
+      if (l < lo) lo = l;
+      vol += Math.max(0, b.volume || 0);
+    }
+    out.push({
+      time: last.time,
+      dateStr: last.dateStr,
+      open: first.open > 0 ? first.open : first.close,
+      high: hi,
+      low: lo,
+      close: last.close,
+      volume: Math.round(vol),
+    });
+  }
+  return out;
+}
+
 function calcBollingerSeries(closes: number[], period = 20, mult = 2) {
   const upper: number[] = [];
   const middle: number[] = [];
@@ -69,6 +107,136 @@ function formatVolShort(v: number): string {
   return String(Math.round(v));
 }
 
+interface TrendRay {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  p1x: number;
+  p1y: number;
+  p2x: number;
+  p2y: number;
+}
+
+/**
+ * Magic Chart Auto-Technical Detector (100% Mathematical — Zero Guessed Future Lines!)
+ * Detects real Swing Highs & Swing Lows from actual OHLC candles and draws:
+ * - Uptrend Support Ray (connecting rising swing lows)
+ * - Downtrend Resistance Ray (connecting falling swing highs)
+ * - Key Horizontal Resistance & Support from actual structural pivots
+ */
+function detectMagicTechnicalLines(
+  coords: Array<{ x: number; high: number; low: number; highY: number; lowY: number }>,
+  toY: (val: number) => number,
+  rightEdgeX: number,
+  padTop: number,
+  maxPlotY: number
+): {
+  uptrendRay: TrendRay | null;
+  downtrendRay: TrendRay | null;
+  keyResistY: number | null;
+  keySupportY: number | null;
+} {
+  const n = coords.length;
+  if (n < 14) {
+    return { uptrendRay: null, downtrendRay: null, keyResistY: null, keySupportY: null };
+  }
+
+  const win = n >= 55 ? 3 : 2;
+  const swingHighs: number[] = [];
+  const swingLows: number[] = [];
+
+  for (let i = win; i < n - win; i++) {
+    let isHigh = true;
+    let isLow = true;
+    for (let k = i - win; k <= i + win; k++) {
+      if (k === i) continue;
+      if (coords[k].high >= coords[i].high) isHigh = false;
+      if (coords[k].low <= coords[i].low) isLow = false;
+    }
+    if (isHigh) swingHighs.push(i);
+    if (isLow) swingLows.push(i);
+  }
+
+  const clampY = (y: number) => Math.max(padTop + 4, Math.min(maxPlotY - 4, y));
+
+  // Build Uptrend Support Ray from the most recent pair of rising Swing Lows
+  let uptrendRay: TrendRay | null = null;
+  for (let idx = swingLows.length - 1; idx >= 1; idx--) {
+    const i2 = swingLows[idx];
+    const i1 = swingLows[idx - 1];
+    if (i2 - i1 < 4) continue;
+    const p1 = coords[i1];
+    const p2 = coords[i2];
+    if (p2.low > p1.low) {
+      const slope = (p2.low - p1.low) / Math.max(1, p2.x - p1.x);
+      const endVal = p2.low + slope * (rightEdgeX - p2.x);
+      const endY = toY(endVal);
+      if (endY >= padTop - 25 && endY <= maxPlotY + 25) {
+        uptrendRay = {
+          x1: p1.x,
+          y1: p1.lowY,
+          x2: rightEdgeX,
+          y2: clampY(endY),
+          p1x: p1.x,
+          p1y: p1.lowY,
+          p2x: p2.x,
+          p2y: p2.lowY,
+        };
+        break;
+      }
+    }
+  }
+
+  // Build Downtrend Resistance Ray from the most recent pair of falling Swing Highs
+  let downtrendRay: TrendRay | null = null;
+  for (let idx = swingHighs.length - 1; idx >= 1; idx--) {
+    const i2 = swingHighs[idx];
+    const i1 = swingHighs[idx - 1];
+    if (i2 - i1 < 4) continue;
+    const p1 = coords[i1];
+    const p2 = coords[i2];
+    if (p2.high < p1.high) {
+      const slope = (p2.high - p1.high) / Math.max(1, p2.x - p1.x);
+      const endVal = p2.high + slope * (rightEdgeX - p2.x);
+      const endY = toY(endVal);
+      if (endY >= padTop - 25 && endY <= maxPlotY + 25) {
+        downtrendRay = {
+          x1: p1.x,
+          y1: p1.highY,
+          x2: rightEdgeX,
+          y2: clampY(endY),
+          p1x: p1.x,
+          p1y: p1.highY,
+          p2x: p2.x,
+          p2y: p2.highY,
+        };
+        break;
+      }
+    }
+  }
+
+  // Key Horizontal Resistance (highest swing high in recent 65% of chart)
+  const recentCut = Math.floor(n * 0.35);
+  const recentHighs = swingHighs.filter((i) => i >= recentCut);
+  const recentLows = swingLows.filter((i) => i >= recentCut);
+  const keyResistIdx =
+    recentHighs.length > 0
+      ? recentHighs.reduce((best, i) => (coords[i].high > coords[best].high ? i : best), recentHighs[0])
+      : null;
+  const keySupportIdx =
+    recentLows.length > 0
+      ? recentLows.reduce((best, i) => (coords[i].low < coords[best].low ? i : best), recentLows[0])
+      : null;
+
+  return {
+    uptrendRay,
+    downtrendRay,
+    keyResistY: keyResistIdx !== null ? coords[keyResistIdx].highY : null,
+    keySupportY: keySupportIdx !== null ? coords[keySupportIdx].lowY : null,
+  };
+}
+
 export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   asset,
   candles,
@@ -86,8 +254,9 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const [boxWidth, setBoxWidth] = useState<number>(640);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  // Chart Type (Line vs Candlestick OHLC) & Pro Indicator Overlays
+  // Chart Type (Candlestick OHLC vs Line) & Pro Indicator Overlays
   const [chartType, setChartType] = useState<'LINE' | 'CANDLE'>('CANDLE');
+  const [showMagicLines, setShowMagicLines] = useState<boolean>(true);
   const [showEma20, setShowEma20] = useState<boolean>(true);
   const [showEma50, setShowEma50] = useState<boolean>(true);
   const [showEma200, setShowEma200] = useState<boolean>(false);
@@ -96,7 +265,6 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const [showZones, setShowZones] = useState<boolean>(false);
   const [showPlanOverlay, setShowPlanOverlay] = useState<boolean>(true);
 
-  // Measure actual rendered container width for crisp 1:1 SVG pixel rendering (zero distortion!)
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
@@ -110,7 +278,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  const chartH = boxWidth < 460 ? 255 : 310;
+  const chartH = boxWidth < 460 ? 260 : 316;
   const padLeft = 10;
   const padRight = 10;
   const padTop = 32;
@@ -134,35 +302,46 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
 
     if (sliced.length === 0) return null;
 
-    const fullCloses = candles.map((c) => c.close);
-    const fullEma20 = calcEMASeries(fullCloses, 20);
-    const fullEma50 = calcEMASeries(fullCloses, 50);
-    const fullEma200 = calcEMASeries(fullCloses, 200);
-    const fullBB = calcBollingerSeries(fullCloses, 20, 2);
+    const showPlanInRangePreview =
+      showPlanOverlay &&
+      Boolean(activePlan) &&
+      !isMultiYear;
 
-    const startOffset = Math.max(0, candles.length - sliced.length);
-    const ema20Slice = fullEma20.slice(startOffset);
-    const ema50Slice = fullEma50.slice(startOffset);
-    const ema200Slice = fullEma200.slice(startOffset);
-    const bbUpperSlice = fullBB.upper.slice(startOffset);
-    const bbLowerSlice = fullBB.lower.slice(startOffset);
+    const planZoneW =
+      showPlanInRangePreview && activePlan
+        ? Math.min(116, Math.max(72, Math.round(boxWidth * 0.16)))
+        : 0;
+    const usableW = Math.max(80, boxWidth - padLeft - padRight - planZoneW);
 
-    const prices = sliced.map((c) => c.close);
-    const highs = sliced.map((c) => (c.high > 0 ? c.high : c.close));
-    const lows = sliced.map((c) => (c.low > 0 ? c.low : c.close));
-    const volumes = sliced.map((c) => Math.max(0, c.volume || 0));
+    // Aggregate candles into true composite OHLCV when > maxVisible so candlesticks NEVER overlap on ANY timeframe!
+    const maxVisibleCandles = Math.max(38, Math.floor(usableW / 6.2));
+    const displayBars =
+      chartType === 'CANDLE' && sliced.length > maxVisibleCandles
+        ? aggregateOHLCV(sliced, maxVisibleCandles)
+        : sliced;
+
+    const closesForInd = displayBars.map((c) => c.close);
+    const ema20Slice = calcEMASeries(closesForInd, Math.min(20, Math.max(5, Math.floor(displayBars.length / 3))));
+    const ema50Slice = calcEMASeries(closesForInd, Math.min(50, Math.max(10, Math.floor(displayBars.length / 2))));
+    const ema200Slice = calcEMASeries(closesForInd, Math.min(200, displayBars.length));
+    const bbSeries = calcBollingerSeries(closesForInd, Math.min(20, Math.max(6, displayBars.length)), 2);
+
+    const prices = displayBars.map((c) => c.close);
+    const highs = displayBars.map((c) => (c.high > 0 ? Math.max(c.high, c.open || c.close, c.close) : c.close));
+    const lows = displayBars.map((c) => (c.low > 0 ? Math.min(c.low, c.open || c.close, c.close) : c.close));
+    const volumes = displayBars.map((c) => Math.max(0, c.volume || 0));
     const maxVol = Math.max(0, ...volumes);
     const hasVolume = maxVol > 0;
 
     const periodLow = Math.min(...(chartType === 'CANDLE' ? lows : prices));
     const periodHigh = Math.max(...(chartType === 'CANDLE' ? highs : prices));
-    const firstClose = sliced[0].close || 1;
-    const lastClose = sliced[sliced.length - 1].close || firstClose;
+    const firstClose = displayBars[0].close || 1;
+    const lastClose = displayBars[displayBars.length - 1].close || firstClose;
     const periodChangePct = firstClose > 0 ? ((lastClose - firstClose) / firstClose) * 100 : 0;
 
     let peakIdx = 0;
     let troughIdx = 0;
-    for (let i = 1; i < sliced.length; i++) {
+    for (let i = 1; i < displayBars.length; i++) {
       if ((chartType === 'CANDLE' ? highs[i] : prices[i]) > (chartType === 'CANDLE' ? highs[peakIdx] : prices[peakIdx])) {
         peakIdx = i;
       }
@@ -179,17 +358,16 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       asset.signal.resistance1 <= periodHigh * 1.3;
 
     const showPlanInRange =
-      showPlanOverlay &&
+      showPlanInRangePreview &&
       Boolean(activePlan) &&
-      !isMultiYear &&
       activePlan!.stopLoss >= periodLow * 0.72 &&
       activePlan!.takeProfit1 <= periodHigh * 1.35;
 
     const extraLevels: number[] = [];
-    if (showEma20 && sliced.length >= 10) extraLevels.push(...ema20Slice);
-    if (showEma50 && sliced.length >= 10) extraLevels.push(...ema50Slice);
-    if (showEma200 && sliced.length >= 20) extraLevels.push(...ema200Slice);
-    if (showBB && sliced.length >= 10) extraLevels.push(...bbUpperSlice, ...bbLowerSlice);
+    if (showEma20 && displayBars.length >= 10) extraLevels.push(...ema20Slice);
+    if (showEma50 && displayBars.length >= 10) extraLevels.push(...ema50Slice);
+    if (showEma200 && displayBars.length >= 16) extraLevels.push(...ema200Slice);
+    if (showBB && displayBars.length >= 10) extraLevels.push(...bbSeries.upper, ...bbSeries.lower);
     if (showSRInRange && asset.signal) {
       extraLevels.push(asset.signal.support1, asset.signal.resistance1);
     }
@@ -201,28 +379,23 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     const max = Math.max(periodHigh, ...(extraLevels.length ? extraLevels : [periodHigh]));
     const range = Math.max(max - min, min * (asset.category === 'FOREX' ? 0.0008 : 0.008));
 
-    const planZoneW =
-      showPlanInRange && activePlan
-        ? Math.min(120, Math.max(74, Math.round(boxWidth * 0.17)))
-        : 0;
-    const usableW = Math.max(80, boxWidth - padLeft - padRight - planZoneW);
     const usableH = Math.max(80, chartH - padTop - padBottom);
     const toY = (val: number) => padTop + usableH - ((val - min) / range) * usableH;
 
-    const stepX = usableW / Math.max(1, sliced.length);
-    const candleW = Math.max(2, Math.min(12, stepX * 0.68));
+    const stepX = usableW / Math.max(1, displayBars.length);
+    const candleW = Math.max(2.6, Math.min(11, stepX * 0.66));
     const volAreaBottom = chartH - 8;
     const volMaxH = 34;
 
-    const coords = sliced.map((c, i) => {
+    const coords = displayBars.map((c, i) => {
       const openPx = c.open > 0 ? c.open : c.close;
       const highPx = c.high > 0 ? Math.max(c.high, openPx, c.close) : Math.max(openPx, c.close);
       const lowPx = c.low > 0 ? Math.min(c.low, openPx, c.close) : Math.min(openPx, c.close);
       const isUpBar = c.close >= openPx;
       const x =
-        sliced.length === 1
+        displayBars.length === 1
           ? padLeft + usableW / 2
-          : padLeft + (i / (sliced.length - 1)) * usableW;
+          : padLeft + (i / (displayBars.length - 1)) * usableW;
       const vol = Math.max(0, c.volume || 0);
       const volH = hasVolume ? Math.max(2, (vol / maxVol) * volMaxH) : 0;
 
@@ -245,10 +418,20 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         ema20: ema20Slice[i] ?? c.close,
         ema50: ema50Slice[i] ?? c.close,
         ema200: ema200Slice[i] ?? c.close,
-        bbUpper: bbUpperSlice[i] ?? c.close,
-        bbLower: bbLowerSlice[i] ?? c.close,
+        bbUpper: bbSeries.upper[i] ?? c.close,
+        bbLower: bbSeries.lower[i] ?? c.close,
       };
     });
+
+    const magicLines = showMagicLines
+      ? detectMagicTechnicalLines(
+          coords,
+          toY,
+          padLeft + usableW,
+          padTop,
+          padTop + usableH
+        )
+      : { uptrendRay: null, downtrendRay: null, keyResistY: null, keySupportY: null };
 
     const pointsStr = coords.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
     const areaStr = `${coords[0].x.toFixed(1)},${chartH - padBottom + 12} ${pointsStr} ${coords[
@@ -285,9 +468,10 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     return {
       coords,
       candleW,
-      planZoneW,
+      planZoneW: showPlanInRange ? planZoneW : 0,
       usableW,
       hasVolume,
+      magicLines,
       pointsStr,
       areaStr,
       ema20Str,
@@ -326,6 +510,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     asset.category,
     timeframe,
     chartType,
+    showMagicLines,
     showEma20,
     showEma50,
     showEma200,
@@ -377,7 +562,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
 
   return (
     <div className="select-none space-y-2.5">
-      {/* Top Toolbar: Period % + Line/Candlestick Switcher + Pro Indicator Overlays */}
+      {/* Top Toolbar: Period % + Line/Candlestick Switcher + Magic Chart & Pro Indicators */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           <span
@@ -432,8 +617,22 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
           </div>
         </div>
 
-        {/* Pro Indicator Toggle Pills (EMA 20 / 50 / 200 / BB / Vol / Plan / S-R) */}
+        {/* Magic Chart Auto-Lines & Pro Indicator Toggle Pills */}
         <div className="flex items-center gap-1 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowMagicLines((v) => !v)}
+            title="เมจิกกราฟ: ตีเส้นแนวโน้ม (Trendline) และแนวรับ-แนวต้านสำคัญอัตโนมัติจากแท่งเทียนจริง"
+            className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold border transition cursor-pointer inline-flex items-center gap-1 ${
+              showMagicLines
+                ? 'bg-[#FFF9EB] border-[#FCD34D] text-[#B45309]'
+                : 'bg-[#F4F6FA] border-[#EAEEF4] text-[#94A3B8] hover:text-[#111111]'
+            }`}
+          >
+            <Sparkles className="w-3 h-3 text-[#F59E0B]" />
+            <span>Magic</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowEma20((v) => !v)}
@@ -507,7 +706,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPlanOverlay((v) => !v)}
-                title="แสดง/ซ่อนโซนแผนเทรด AI (Entry / TP / SL)"
+                title="แสดง/ซ่อนโซนแผนเทรด AI (โซนซื้อเหลือง / เป้าขายเขียว / ตัดขาดทุนแดง)"
                 className={`w-7 h-7 rounded-full flex items-center justify-center border transition cursor-pointer ${
                   showPlanOverlay
                     ? 'bg-[#E8FBF0] border-[#A7F3D0] text-[#009939]'
@@ -520,7 +719,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               <button
                 type="button"
                 onClick={() => setShowZones((v) => !v)}
-                title="แสดง/ซ่อนแนวรับ-แนวต้าน"
+                title="แสดง/ซ่อนแนวรับ-แนวต้าน AI"
                 className={`w-7 h-7 rounded-full flex items-center justify-center border transition cursor-pointer ${
                   showZones
                     ? 'kairo-spring-pill border-[#00C853] text-[#5DF591]'
@@ -556,7 +755,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                     : planLiveStatus === 'WATCH_SL'
                     ? 'bg-[#FFF0F2] text-[#E11D48]'
                     : planLiveStatus === 'IN_ZONE'
-                    ? 'bg-[#E8FBF0] text-[#008531]'
+                    ? 'bg-[#FFF9EB] text-[#B45309]'
                     : 'bg-white border border-[#EAEEF4] text-[#64748B]'
                 }`}
               >
@@ -578,7 +777,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         </div>
       )}
 
-      {/* Live OHLCV Bar (TradingView-style readout for current or hovered candle) */}
+      {/* Live OHLCV Bar */}
       {readoutPt && (
         <div className="flex items-center gap-3 flex-wrap text-[11px] font-bold text-[#64748B] px-1 tabular-nums">
           <span className="text-[#94A3B8]">{readoutPt.dateStr}</span>
@@ -605,7 +804,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         </div>
       )}
 
-      {/* True 1:1 Pixel-Ratio Chart Canvas (ZERO stretching, ZERO squished text!) */}
+      {/* True 1:1 Pixel-Ratio Chart Canvas */}
       <div
         ref={wrapRef}
         className="relative w-full rounded-2xl bg-[#FAFBFD] border border-[#EEF2F6] overflow-hidden cursor-crosshair touch-none"
@@ -673,7 +872,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             </g>
           )}
 
-          {/* AI Visual Trade Plan Drawing (TradingView Long Position Box + Projection Arrow) */}
+          {/* AI Plan Zones: YELLOW Entry Zone + GREEN Profit Box + RED SL Box (Zero Fake Prediction Lines!) */}
           {chartData.showPlanInRange &&
             activePlan &&
             chartData.entryTopY !== null &&
@@ -682,29 +881,46 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             chartData.slY !== null && (() => {
               const planX = padLeft + chartData.usableW + 6;
               const planW = Math.max(36, boxWidth - padRight - planX);
-              const entryMidY = (chartData.entryTopY + chartData.entryBotY) / 2;
-              const profitTop = Math.min(chartData.tp1Y, chartData.entryTopY);
-              const profitH = Math.max(4, Math.abs(chartData.entryTopY - chartData.tp1Y));
-              const riskTop = Math.min(chartData.entryBotY, chartData.slY);
-              const riskH = Math.max(4, Math.abs(chartData.slY - chartData.entryBotY));
-              const arrowStartX = chartData.lastPt ? chartData.lastPt.x : planX - 6;
-              const arrowStartY = chartData.lastPt ? chartData.lastPt.y : entryMidY;
-              const arrowMidX = planX + planW * 0.34;
-              const arrowEndX = planX + planW * 0.84;
-              const arrowEndY = chartData.tp1Y + 4;
+              const entryY = Math.min(chartData.entryTopY, chartData.entryBotY);
+              const entryH = Math.max(5, Math.abs(chartData.entryBotY - chartData.entryTopY));
+              const profitTop = Math.min(chartData.tp1Y, entryY);
+              const profitH = Math.max(4, Math.abs(entryY - chartData.tp1Y));
+              const riskTop = Math.min(entryY + entryH, chartData.slY);
+              const riskH = Math.max(4, Math.abs(chartData.slY - (entryY + entryH)));
+
               return (
                 <g>
-                  {/* Subtle Entry Zone Band across Candles */}
+                  {/* YELLOW Entry Buy Zone Band across Chart */}
                   <rect
                     x={padLeft}
-                    y={Math.min(chartData.entryTopY, chartData.entryBotY)}
+                    y={entryY}
                     width={boxWidth - padLeft - padRight}
-                    height={Math.max(4, Math.abs(chartData.entryBotY - chartData.entryTopY))}
-                    fill="#5DF591"
-                    fillOpacity="0.11"
+                    height={entryH}
+                    fill="#F59E0B"
+                    fillOpacity="0.16"
+                  />
+                  <line
+                    x1={padLeft}
+                    y1={entryY}
+                    x2={boxWidth - padRight}
+                    y2={entryY}
+                    stroke="#F59E0B"
+                    strokeOpacity="0.5"
+                    strokeWidth="1"
+                    strokeDasharray="4 3"
+                  />
+                  <line
+                    x1={padLeft}
+                    y1={entryY + entryH}
+                    x2={boxWidth - padRight}
+                    y2={entryY + entryH}
+                    stroke="#F59E0B"
+                    strokeOpacity="0.5"
+                    strokeWidth="1"
+                    strokeDasharray="4 3"
                   />
 
-                  {/* Green Profit Reward Box (Entry -> TP1) in Future Zone */}
+                  {/* Green Profit Zone Box (Entry -> TP1) */}
                   <rect
                     x={planX}
                     y={profitTop}
@@ -718,7 +934,21 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                     strokeWidth="1"
                   />
 
-                  {/* Red Stop-Loss Risk Box (Entry -> SL) in Future Zone */}
+                  {/* Yellow Entry Zone Box in Plan Strip */}
+                  <rect
+                    x={planX}
+                    y={entryY}
+                    width={planW}
+                    height={entryH}
+                    rx="4"
+                    fill="#F59E0B"
+                    fillOpacity="0.28"
+                    stroke="#F59E0B"
+                    strokeOpacity="0.65"
+                    strokeWidth="1"
+                  />
+
+                  {/* Red Stop-Loss Risk Box (Entry -> SL) */}
                   <rect
                     x={planX}
                     y={riskTop}
@@ -753,26 +983,101 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                     strokeWidth="1.3"
                     strokeDasharray="5 4"
                   />
-
-                  {/* Beginner-Friendly Dashed AI Projection Path Arrow (Current -> Entry -> TP1) */}
-                  <polyline
-                    points={`${arrowStartX.toFixed(1)},${arrowStartY.toFixed(1)} ${arrowMidX.toFixed(
-                      1
-                    )},${entryMidY.toFixed(1)} ${arrowEndX.toFixed(1)},${arrowEndY.toFixed(1)}`}
-                    fill="none"
-                    stroke="#00C853"
-                    strokeWidth="2"
-                    strokeDasharray="4 3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  {/* Crisp Arrowhead pointing to TP1 */}
-                  <circle cx={arrowEndX} cy={arrowEndY} r="3.5" fill="#00C853" />
                 </g>
               );
             })()}
 
-          {/* Support / Resistance Dotted Lines */}
+          {/* Magic Chart Real Auto-Drawn Trendlines & Structural Key S/R (100% Real Historical Pivots!) */}
+          {showMagicLines && (
+            <g>
+              {chartData.magicLines.keyResistY !== null && (
+                <line
+                  x1={padLeft}
+                  y1={chartData.magicLines.keyResistY}
+                  x2={padLeft + chartData.usableW}
+                  y2={chartData.magicLines.keyResistY}
+                  stroke="#FB7185"
+                  strokeOpacity="0.45"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 4"
+                />
+              )}
+              {chartData.magicLines.keySupportY !== null && (
+                <line
+                  x1={padLeft}
+                  y1={chartData.magicLines.keySupportY}
+                  x2={padLeft + chartData.usableW}
+                  y2={chartData.magicLines.keySupportY}
+                  stroke="#38BDF8"
+                  strokeOpacity="0.45"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 4"
+                />
+              )}
+              {chartData.magicLines.uptrendRay && (
+                <g>
+                  <line
+                    x1={chartData.magicLines.uptrendRay.x1}
+                    y1={chartData.magicLines.uptrendRay.y1}
+                    x2={chartData.magicLines.uptrendRay.x2}
+                    y2={chartData.magicLines.uptrendRay.y2}
+                    stroke="#00C853"
+                    strokeOpacity="0.85"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={chartData.magicLines.uptrendRay.p1x}
+                    cy={chartData.magicLines.uptrendRay.p1y}
+                    r="3.2"
+                    fill="#00C853"
+                    stroke="var(--kairo-svg-stroke-white)"
+                    strokeWidth="1.5"
+                  />
+                  <circle
+                    cx={chartData.magicLines.uptrendRay.p2x}
+                    cy={chartData.magicLines.uptrendRay.p2y}
+                    r="3.2"
+                    fill="#00C853"
+                    stroke="var(--kairo-svg-stroke-white)"
+                    strokeWidth="1.5"
+                  />
+                </g>
+              )}
+              {chartData.magicLines.downtrendRay && (
+                <g>
+                  <line
+                    x1={chartData.magicLines.downtrendRay.x1}
+                    y1={chartData.magicLines.downtrendRay.y1}
+                    x2={chartData.magicLines.downtrendRay.x2}
+                    y2={chartData.magicLines.downtrendRay.y2}
+                    stroke="#EB3B5A"
+                    strokeOpacity="0.85"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={chartData.magicLines.downtrendRay.p1x}
+                    cy={chartData.magicLines.downtrendRay.p1y}
+                    r="3.2"
+                    fill="#EB3B5A"
+                    stroke="var(--kairo-svg-stroke-white)"
+                    strokeWidth="1.5"
+                  />
+                  <circle
+                    cx={chartData.magicLines.downtrendRay.p2x}
+                    cy={chartData.magicLines.downtrendRay.p2y}
+                    r="3.2"
+                    fill="#EB3B5A"
+                    stroke="var(--kairo-svg-stroke-white)"
+                    strokeWidth="1.5"
+                  />
+                </g>
+              )}
+            </g>
+          )}
+
+          {/* Extra AI Support / Resistance Toggle Lines */}
           {chartData.showSRInRange && chartData.resistanceY !== null && (
             <line
               x1={padLeft}
@@ -804,17 +1109,17 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                   key={`vol-${i}`}
                   x={pt.x - chartData.candleW / 2}
                   y={pt.volY}
-                  width={Math.max(1.5, chartData.candleW)}
+                  width={Math.max(1.8, chartData.candleW)}
                   height={pt.volH}
                   rx="1"
                   fill={pt.isUpBar ? '#00C853' : '#EB3B5A'}
-                  fillOpacity={hoverIdx === i ? '0.65' : '0.26'}
+                  fillOpacity={hoverIdx === i ? '0.68' : '0.28'}
                 />
               ))}
             </g>
           )}
 
-          {/* Line/Area Mode OR Candlestick OHLC Mode */}
+          {/* Line/Area Mode OR Crisp Aggregated Candlestick OHLC Mode */}
           {chartType === 'LINE' ? (
             <>
               <polygon points={chartData.areaStr} fill={`url(#${gradId})`} />
@@ -831,7 +1136,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             <g>
               {chartData.coords.map((pt, i) => {
                 const bodyTop = Math.min(pt.openY, pt.y);
-                const bodyH = Math.max(1.6, Math.abs(pt.y - pt.openY));
+                const bodyH = Math.max(1.8, Math.abs(pt.y - pt.openY));
                 const cColor = pt.isUpBar ? '#00C853' : '#EB3B5A';
                 return (
                   <g key={`c-${i}`}>
@@ -841,14 +1146,14 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                       x2={pt.x}
                       y2={pt.lowY}
                       stroke={cColor}
-                      strokeWidth="1.25"
+                      strokeWidth="1.3"
                     />
                     <rect
                       x={pt.x - chartData.candleW / 2}
                       y={bodyTop}
                       width={chartData.candleW}
                       height={bodyH}
-                      rx={chartData.candleW >= 4 ? 1.2 : 0.5}
+                      rx={chartData.candleW >= 4 ? 1.2 : 0.6}
                       fill={cColor}
                       opacity={hoverIdx !== null && hoverIdx !== i ? 0.8 : 1}
                     />
@@ -859,7 +1164,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
           )}
 
           {/* EMA Overlays (EMA 200 / EMA 50 / EMA 20) */}
-          {showEma200 && chartData.coords.length >= 20 && (
+          {showEma200 && chartData.coords.length >= 16 && (
             <polyline
               fill="none"
               stroke="#A855F7"
@@ -887,7 +1192,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             />
           )}
 
-          {/* Peak & Valley Dots (Line mode only so Candlestick stays ultra-crisp) */}
+          {/* Peak & Valley Dots (Line mode) */}
           {chartType === 'LINE' && chartData.peakPt && !activePoint && (
             <circle
               cx={chartData.peakPt.x}
@@ -967,7 +1272,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         {chartData.peakPt && !activePoint && (
           <div
             style={{
-              left: `${Math.min(chartData.showPlanInRange ? 66 : 82, Math.max(18, (chartData.peakPt.x / boxWidth) * 100))}%`,
+              left: `${Math.min(chartData.showPlanInRange ? 64 : 82, Math.max(18, (chartData.peakPt.x / boxWidth) * 100))}%`,
               top: Math.max(6, (chartType === 'CANDLE' ? chartData.peakPt.highY : chartData.peakPt.y) - 24),
             }}
             className="absolute -translate-x-1/2 px-2 py-0.5 rounded-full bg-white/95 border border-[#BBF7D0] text-[10.5px] font-black text-[#008531] shadow-2xs pointer-events-none whitespace-nowrap tabular-nums"
@@ -978,7 +1283,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         {chartData.troughPt && !activePoint && (
           <div
             style={{
-              left: `${Math.min(chartData.showPlanInRange ? 66 : 82, Math.max(18, (chartData.troughPt.x / boxWidth) * 100))}%`,
+              left: `${Math.min(chartData.showPlanInRange ? 64 : 82, Math.max(18, (chartData.troughPt.x / boxWidth) * 100))}%`,
               top: Math.min(chartH - (showVolume ? 48 : 26), (chartType === 'CANDLE' ? chartData.troughPt.lowY : chartData.troughPt.y) + 6),
             }}
             className="absolute -translate-x-1/2 px-2 py-0.5 rounded-full bg-white/95 border border-[#FECDD3] text-[10.5px] font-black text-[#E11D48] shadow-2xs pointer-events-none whitespace-nowrap tabular-nums"
@@ -1003,7 +1308,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
           </div>
         )}
 
-        {/* Floating Beginner-Friendly TP / Entry / SL Edge Pills */}
+        {/* Floating Beginner-Friendly TP (Green) / Entry (YELLOW) / SL (Red) Edge Pills */}
         {chartData.showPlanInRange && activePlan && !activePoint && (
           <>
             {chartData.tp1Y !== null && (
@@ -1022,7 +1327,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                     Math.min(chartH - 52, (chartData.entryTopY + chartData.entryBotY) / 2 - 10)
                   ),
                 }}
-                className="absolute right-2 text-[9.5px] font-extrabold px-2 py-0.5 rounded-full bg-white/95 text-[#008531] border border-[#A7F3D0] pointer-events-none shadow-2xs"
+                className="absolute right-2 text-[10px] font-black px-2 py-0.5 rounded-full bg-[#FFF9EB]/95 text-[#B45309] border border-[#FCD34D] pointer-events-none shadow-2xs"
               >
                 โซนซื้อ
               </div>

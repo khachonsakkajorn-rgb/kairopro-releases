@@ -1405,9 +1405,10 @@ async function fetchAssetCandlesForTimeframe(
       ? `${item.symbol}.BK`
       : item.symbol.replace(/\./g, '-');
 
+  const isFx = item.category === 'FOREX';
   const cfg: Record<string, { range: string; interval: string; ttlMs: number; intraday: boolean; withDate: boolean; binanceInterval: string; binanceLimit: number }> = {
-    '1D': { range: '1d', interval: '5m', ttlMs: 30_000, intraday: true, withDate: false, binanceInterval: '5m', binanceLimit: 96 },
-    '5D': { range: '5d', interval: '15m', ttlMs: 60_000, intraday: true, withDate: true, binanceInterval: '30m', binanceLimit: 120 },
+    '1D': { range: '1d', interval: isFx ? '15m' : '5m', ttlMs: 30_000, intraday: true, withDate: false, binanceInterval: '5m', binanceLimit: 96 },
+    '5D': { range: '5d', interval: isFx ? '1h' : '15m', ttlMs: 60_000, intraday: true, withDate: true, binanceInterval: '30m', binanceLimit: 120 },
     '1Y': { range: '1y', interval: '1d', ttlMs: 5 * 60_000, intraday: false, withDate: false, binanceInterval: '1d', binanceLimit: 365 },
     '3Y': { range: '3y', interval: '1wk', ttlMs: 15 * 60_000, intraday: false, withDate: false, binanceInterval: '1w', binanceLimit: 156 },
     '5Y': { range: '5y', interval: '1wk', ttlMs: 15 * 60_000, intraday: false, withDate: false, binanceInterval: '1w', binanceLimit: 260 },
