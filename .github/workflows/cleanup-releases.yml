@@ -1,0 +1,36 @@
+name: Keep Only Latest GitHub Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cleanup-releases.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prune-old-releases:
+    name: Delete All Old Releases & Tags (Keep Latest Only)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete all releases except the latest one
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName')
+          echo "Keeping latest release: $LATEST"
+          if [ -z "$LATEST" ]; then
+            echo "No releases found."
+            exit 0
+          fi
+          ALL_TAGS=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName')
+          for TAG in $ALL_TAGS; do
+            if [ "$TAG" != "$LATEST" ]; then
+              echo "Deleting old release & tag: $TAG"
+              gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+            fi
+          done
+          echo "Remaining releases:"
+          gh release list -R "$GITHUB_REPOSITORY" --limit 20

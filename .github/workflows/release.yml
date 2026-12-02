@@ -121,7 +121,7 @@ jobs:
     name: Build macOS Universal Installer (.dmg)
     needs: prepare-release
     if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
-    runs-on: macos-latest
+    runs-on: macos-14
     outputs:
       sha256: ${{ steps.checksum.outputs.sha256 }}
       signed: ${{ steps.sign_state.outputs.signed }}
@@ -305,3 +305,12 @@ jobs:
             "${MAC_FILE:-N/A}" "${MAC_SIGN:-Pending}" "${MAC_SHA:-N/A}" \
             "${APK_FILE:-N/A}" "${APK_SIGN:-Pending}" "${APK_SHA:-N/A}")
           gh release edit "$TAG_NAME" -R "$GITHUB_REPOSITORY" --notes "${EXISTING}${TABLE}"
+
+          # Keep GitHub Releases clean: automatically delete older releases once this release is published
+          ALL_TAGS=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName')
+          for OLD_TAG in $ALL_TAGS; do
+            if [ "$OLD_TAG" != "$TAG_NAME" ]; then
+              echo "Pruning old release & tag: $OLD_TAG"
+              gh release delete "$OLD_TAG" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+            fi
+          done
