@@ -1,19 +1,19 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.4",
-  "releasedAt": "2026-12-02T02:59:23.656Z",
+  "version": "1.0.5",
+  "releasedAt": "2026-12-02T03:18:11.947Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.4",
-  "winAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.4/KairoPro-1.0.4-Windows.exe",
-  "macAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.4/KairoPro-1.0.4-macOS.dmg",
+  "downloadUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.5",
+  "winAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.5/KairoPro-1.0.5-Windows.exe",
+  "macAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.5/KairoPro-1.0.5-macOS.dmg",
   "notesThai": [
+    "ย้ายปุ่มตัวกรอง/ล้างตัวกรอง (✕)/ยอดนิยมไปไว้ข้างช่องค้นหาด้านบน + ลบคู่เงินในหลอดโซนเวลา Forex + เพิ่มเครื่องคำนวณ Lot/การออกไม้/Leverage เฉพาะ Forex + แยก AI วิเคราะห์เชิงปริมาณเฉพาะสินทรัพย์ (Forex Macro Carry, Crypto Flow, Metals, Equities/ETFs)",
     "ธีมมืดโทนดำ-เทา: ปรับจุดมาร์กเกอร์ราคาบนหลอดเป็นสีขาวชัดเจน + แยกสีพื้นหลัง/หลอด/เส้นกราฟให้คมชัดไม่ดูดกลืนกันทุกหน้าจอ",
     "ธีมมืดโทนดำ-เทา (ไร้โทนน้ำเงิน คงดีไซน์เดิมและปุ่มสลับธีมขาว/มืด) + ไทม์ไลน์โซนตลาดฟอเร็กซ์ 24 ชม. แบบใหม่ดูง่ายสบายตา + ยิงราคาเรียลไทม์ <300ms ผ่าน Binance WebSocket + Swissquote BBO + Yahoo Spark",
     "ปุ่มสลับโหมด ธีมขาว / ธีมมืด (คงดีไซน์เดิมทั้งหมด + คงการ์ดข่าวเดิม) + แปลข่าวไทยอัตโนมัติ + โซนตลาดฟอเร็กซ์ 4 Sessions + ราคาเรียลไทม์ 1 วินาที + แก้ภาษาตัวติดตั้ง Windows",
     "ธีมมืดทั้งแอป (คงส่วนข่าวเดิม) + แปลข่าวไทยอัตโนมัติ + โซนตลาดฟอเร็กซ์ 4 Sessions + ราคาเรียลไทม์ 1 วินาที + แก้ภาษาตัวติดตั้ง Windows",
     "เวอร์ชันเปิดตัว KairoPro แอปเดสก์ท็อปวิเคราะห์ตลาดโลกแบบเรียลไทม์ (Windows .exe & macOS .dmg)",
     "ไฟล์ติดตั้งแบบง่ายเพียง 2 ไฟล์: Windows (.exe) และ macOS Universal (.dmg รองรับทั้ง Apple Silicon และ Intel)",
-    "ข้อมูลตลาดครบทุกสินทรัพย์กว่า 12,690+ รายการ: หุ้นสหรัฐฯ + ADRs, ETF โลก, หุ้นไทย & DR, โภคภัณฑ์ 18 รายการ, คริปโต 24/7 และฟอเร็กซ์ 61 คู่เงิน",
-    "ระบบ AI วิเคราะห์กราฟเชิงปริมาณ + อ่านสลิปบนเครื่อง 100% + ศูนย์อัปเดตซอฟต์แวร์อัตโนมัติในแอป"
+    "ข้อมูลตลาดครบทุกสินทรัพย์กว่า 12,690+ รายการ: หุ้นสหรัฐฯ + ADRs, ETF โลก, หุ้นไทย & DR, โภคภัณฑ์ 18 รายการ, คริปโต 24/7 และฟอเร็กซ์ 61 คู่เงิน"
   ]
 }

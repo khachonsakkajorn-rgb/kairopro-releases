@@ -14,6 +14,7 @@ import {
   ArrowUpCircle,
   Sun,
   Moon,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { DEFAULT_USD_THB_RATE } from './data/stocks';
 import { APP_VERSION } from './data/appVersion';
@@ -135,6 +136,7 @@ export const App: React.FC = () => {
   const [signalFilter, setSignalFilter] = useState<'ALL' | SignalAction>('ALL');
   const [openOnly, setOpenOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<string>('POPULAR');
+  const [showFilterDrawer, setShowFilterDrawer] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
 
   // Live Server Data
@@ -1271,6 +1273,79 @@ export const App: React.FC = () => {
             </AnimatePresence>
           </div>
 
+          {/* Market Filter + Separate Small Round Clear X + Sort Controls (inline right after Search Bar) */}
+          {!selectedAsset && activeTab === 'STOCKS' && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(() => {
+                const activeAdvCount =
+                  (trendingFilter !== 'NONE' ? 1 : 0) +
+                  (sectorFilter !== 'ALL' && !sectorFilter.startsWith('FX_') ? 1 : 0) +
+                  (openOnly ? 1 : 0);
+                const hasAnyFilter =
+                  signalFilter !== 'ALL' ||
+                  trendingFilter !== 'NONE' ||
+                  sectorFilter !== 'ALL' ||
+                  openOnly;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowFilterDrawer((v) => !v)}
+                      title="ตัวกรองขั้นสูง"
+                      aria-label="ตัวกรองขั้นสูง"
+                      className={`h-9 px-2.5 sm:px-3 rounded-full flex items-center gap-1.5 text-xs font-extrabold border transition cursor-pointer shrink-0 ${
+                        showFilterDrawer || activeAdvCount > 0
+                          ? 'bg-[#111111] text-white border-[#111111]'
+                          : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#E5EAF0] text-[#475569] hover:text-[#111111]'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">ตัวกรอง</span>
+                      {activeAdvCount > 0 && (
+                        <span className="w-4 h-4 rounded-full bg-[#5DF591] text-[#111111] text-[9px] font-black flex items-center justify-center">
+                          {activeAdvCount}
+                        </span>
+                      )}
+                    </button>
+
+                    {hasAnyFilter && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSignalFilter('ALL');
+                          setTrendingFilter('NONE');
+                          setSectorFilter('ALL');
+                          setOpenOnly(false);
+                          setPage(1);
+                        }}
+                        title="ล้างตัวกรองทั้งหมด"
+                        aria-label="ล้างตัวกรองทั้งหมด"
+                        className="w-7 h-7 rounded-full bg-[#FFF0F2] text-[#E11D48] hover:bg-[#FFE4E8] border border-[#FECDD3] flex items-center justify-center cursor-pointer shrink-0 transition"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    <select
+                      value={sortBy}
+                      onChange={(e) => {
+                        setSortBy(e.target.value);
+                        setPage(1);
+                      }}
+                      aria-label="เรียงลำดับสินทรัพย์"
+                      className="h-9 px-2.5 sm:px-3 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-xs font-extrabold text-[#111111] cursor-pointer shrink-0 max-w-[105px] sm:max-w-none"
+                    >
+                      <option value="POPULAR">ยอดนิยม</option>
+                      <option value="SCORE_DESC">คะแนน AI สูงสุด</option>
+                      <option value="CHANGE_DESC">บวกแรงสุด</option>
+                      <option value="CHANGE_ASC">ย่อแรงสุด</option>
+                    </select>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+
           {/* Right Utility Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {lastUpdated && (
@@ -1432,7 +1507,7 @@ export const App: React.FC = () => {
                   sectorFilter={sectorFilter}
                   signalFilter={signalFilter}
                   openOnly={openOnly}
-                  sortBy={sortBy}
+                  showAdvanced={showFilterDrawer}
                   watchlist={prefs.watchlist}
                   costNotes={prefs.costNotes}
                   onCategoryChange={(c) => {
@@ -1459,10 +1534,6 @@ export const App: React.FC = () => {
                   }}
                   onOpenOnlyToggle={() => {
                     setOpenOnly((v) => !v);
-                    setPage(1);
-                  }}
-                  onSortChange={(s) => {
-                    setSortBy(s);
                     setPage(1);
                   }}
                   onLoadMore={() => setPage((p) => p + 1)}

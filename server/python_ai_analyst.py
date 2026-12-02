@@ -440,7 +440,16 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     mom_score = clamp(round(mom_score), 15, 96)
 
-    # ── 3. Fundamental & Valuation Score ─────────────────────────────────
+    # ── 3. Asset-Class Dedicated Macro / Valuation / Flow Pillar ───────────
+    FX_RATES = {
+        "USD": 4.5, "EUR": 2.75, "GBP": 4.5, "JPY": 0.5, "CHF": 0.5, "AUD": 4.1,
+        "NZD": 3.75, "CAD": 3.0, "THB": 2.0, "SGD": 2.6, "CNH": 1.8, "CNY": 1.8,
+        "HKD": 4.5, "KRW": 2.75, "INR": 6.25, "MYR": 3.0, "IDR": 5.75, "VND": 4.5,
+    }
+    is_crypto = category == "CRYPTO"
+    is_gold = category == "GOLD"
+    is_etf = category == "US_ETF"
+
     pe = safe_float(item.get("peRatio"))
     div_y = safe_float(item.get("divYield"))
     roe = safe_float(item.get("roe"))
@@ -452,42 +461,79 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     fund_score = 55.0
     fund_notes: List[str] = []
-    if pe is not None and pe > 0:
-        if pe <= 16:
-            fund_score += 12
-            fund_notes.append(f"P/E {pe:.1f}x (ราคาไม่แพง)")
-        elif pe <= 30:
-            fund_score += 5
-            fund_notes.append(f"P/E {pe:.1f}x (ระดับเหมาะสม)")
-        elif pe > 50:
-            fund_score -= 8
-            fund_notes.append(f"P/E {pe:.1f}x (พรีเมียมสูง)")
+    if is_forex:
+        clean_fx = "".join(c for c in symbol.upper() if c.isalpha())
+        fx_base = clean_fx[:3] if len(clean_fx) >= 6 else "USD"
+        fx_quote = clean_fx[3:6] if len(clean_fx) >= 6 else "USD"
+        b_rate = FX_RATES.get(fx_base, 3.0)
+        q_rate = FX_RATES.get(fx_quote, 3.0)
+        rate_diff = round(b_rate - q_rate, 2)
+        fund_score = 76.0 if rate_diff >= 2.0 else (66.0 if rate_diff >= 0.75 else (36.0 if rate_diff <= -2.0 else (44.0 if rate_diff <= -0.75 else 54.0)))
+        if rate_diff >= 0.75:
+            fund_notes.append(f"Carry บวก ({fx_base} {b_rate:.2f}% vs {fx_quote} {q_rate:.2f}%: +{rate_diff:.2f}%)")
+        elif rate_diff <= -0.75:
+            fund_notes.append(f"Swap ลบ ({fx_base} {b_rate:.2f}% vs {fx_quote} {q_rate:.2f}%: {rate_diff:.2f}%)")
         else:
-            fund_notes.append(f"P/E {pe:.1f}x")
-    if upside_pct is not None:
-        if upside_pct >= 18:
+            fund_notes.append(f"นโยบายดอกเบี้ย {fx_base}/{fx_quote} สมดุล")
+    elif is_crypto:
+        fund_score = 52.0
+        if bb_width < 7.5 and price >= e20:
             fund_score += 14
-            fund_notes.append(f"เป้านักวิเคราะห์เหลืออัพไซด์ +{upside_pct:.1f}%")
-        elif upside_pct >= 6:
-            fund_score += 7
-            fund_notes.append(f"อัพไซด์เป้า 1 ปี +{upside_pct:.1f}%")
-        elif upside_pct < -5:
-            fund_score -= 10
-            fund_notes.append(f"ราคาเกินเป้านักวิเคราะห์ ({upside_pct:.1f}%)")
-    if roe is not None and roe >= 15:
-        fund_score += 8
-        fund_notes.append(f"ROE แกร่ง {roe:.1f}%")
-    if rev_g is not None:
-        if rev_g >= 15:
+            fund_notes.append("Bollinger Squeeze บีบตัวรอเลือกทางฝั่งขึ้น")
+        if dd_from_60h <= -22 and rsi14 <= 46:
+            fund_score += 12
+            fund_notes.append(f"ย่อฐานจาก High 60D ({dd_from_60h:.1f}%)")
+        if acc_ratio >= 1.3 or vol_ratio >= 1.4:
             fund_score += 8
-            fund_notes.append(f"รายได้โต +{rev_g:.1f}% YoY")
-        elif rev_g < -5:
-            fund_score -= 8
-    if div_y is not None and div_y >= 3.5:
-        fund_score += 6
-        fund_notes.append(f"ปันผลเด่น {div_y:.2f}%")
-    if dte is not None and dte > 180:
-        fund_score -= 6
+            fund_notes.append(f"วอลุ่มสะสม 24/7 เด่น ({acc_ratio:.2f}x)")
+    elif is_gold:
+        fund_score = 54.0
+        if price > e50 and price >= s200:
+            fund_score += 12
+            fund_notes.append("โครงสร้างโภคภัณฑ์แข็งแกร่งเหนือ EMA50/SMA200")
+        if dd_from_60h <= -8 and rsi14 <= 45:
+            fund_score += 10
+            fund_notes.append(f"ย่อพักฐานเข้าโซน Demand ({dd_from_60h:.1f}%)")
+    else:
+        if pe is not None and pe > 0:
+            if pe <= 16:
+                fund_score += 12
+                fund_notes.append(f"P/E {pe:.1f}x (ราคาไม่แพง)")
+            elif pe <= 30:
+                fund_score += 5
+                fund_notes.append(f"P/E {pe:.1f}x (ระดับเหมาะสม)")
+            elif pe > 50:
+                fund_score -= 8
+                fund_notes.append(f"P/E {pe:.1f}x (พรีเมียมสูง)")
+            else:
+                fund_notes.append(f"P/E {pe:.1f}x")
+        if upside_pct is not None:
+            if upside_pct >= 18:
+                fund_score += 14
+                fund_notes.append(f"เป้านักวิเคราะห์เหลืออัพไซด์ +{upside_pct:.1f}%")
+            elif upside_pct >= 6:
+                fund_score += 7
+                fund_notes.append(f"อัพไซด์เป้า 1 ปี +{upside_pct:.1f}%")
+            elif upside_pct < -5:
+                fund_score -= 10
+                fund_notes.append(f"ราคาเกินเป้านักวิเคราะห์ ({upside_pct:.1f}%)")
+        if roe is not None and roe >= 15:
+            fund_score += 8
+            fund_notes.append(f"ROE แกร่ง {roe:.1f}%")
+        if rev_g is not None:
+            if rev_g >= 15:
+                fund_score += 8
+                fund_notes.append(f"รายได้โต +{rev_g:.1f}% YoY")
+            elif rev_g < -5:
+                fund_score -= 8
+        if div_y is not None and div_y >= (2.5 if is_etf else 3.5):
+            fund_score += 6
+            fund_notes.append(f"ปันผลเด่น {div_y:.2f}%")
+        if is_etf and dd_from_60h <= -8 and price >= s200 * 0.96:
+            fund_score += 8
+            fund_notes.append("จังหวะย่อ DCA ดัชนีระยะยาว")
+        if dte is not None and dte > 180:
+            fund_score -= 6
 
     fund_score = clamp(round(fund_score), 20, 96)
 
@@ -505,14 +551,19 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
     sent_score += (guru_up - guru_dn) * 6
     sent_score = clamp(round(sent_score), 20, 95)
 
-    # ── Overall AI Conviction Score ──────────────────────────────────────
-    conviction = int(
-        clamp(
-            round(tech_score * 0.36 + mom_score * 0.24 + fund_score * 0.24 + sent_score * 0.16),
-            18,
-            96,
-        )
+    # ── Dedicated Overall AI Conviction Score per Asset Class ─────────────
+    raw_conv = (
+        tech_score * 0.44 + mom_score * 0.34 + fund_score * 0.12 + sent_score * 0.10
+        if is_forex
+        else tech_score * 0.40 + mom_score * 0.44 + fund_score * 0.06 + sent_score * 0.10
+        if is_crypto
+        else tech_score * 0.42 + mom_score * 0.33 + fund_score * 0.12 + sent_score * 0.13
+        if is_gold
+        else tech_score * 0.34 + mom_score * 0.22 + fund_score * 0.30 + sent_score * 0.14
+        if is_etf
+        else tech_score * 0.36 + mom_score * 0.24 + fund_score * 0.24 + sent_score * 0.16
     )
+    conviction = int(clamp(round(raw_conv), 18, 96))
 
     # Verdict Badge
     if conviction >= 74 and tech_score >= 60:
@@ -745,9 +796,11 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
     s_dist = max(safe_atr, short_tp1 - ((short_e_lo + short_e_hi) / 2.0))
     s_days_lo = int(clamp(round(s_dist / max(safe_atr * 0.65, 1e-9)), 2, 7))
     s_days_hi = int(clamp(round(s_dist / max(safe_atr * 0.28, 1e-9)), s_days_lo + 2, 14))
+    s_sl_pips = max(8, int(round(abs(((short_e_lo + short_e_hi) / 2.0) - short_sl) / max(pip_size, 1e-6)))) if is_forex else 0
+    s_tp1_pips = max(15, int(round(abs(short_tp1 - ((short_e_lo + short_e_hi) / 2.0)) / max(pip_size, 1e-6)))) if is_forex else 0
     short_plan = build_horizon_plan(
         "SHORT",
-        "ระยะสั้น (Day / Short Swing)",
+        "Intraday / Scalping (M15–H1)" if is_forex else "ระยะสั้น (Day / Short Swing)",
         "1D – 1M",
         short_score,
         short_action,
@@ -758,13 +811,29 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
         short_tp2,
         short_sl,
         f"ประมาณ {s_days_lo}–{s_days_hi} วันทำการ",
-        f"คำนวณจากระยะทางสู่เป้า TP1 เทียบความเร็ววิ่งเฉลี่ย ATR ({fp(safe_atr)}/วัน)",
-        f"โฟกัสการเล่นรอบสั้นตามเส้น EMA20 ({fp(e20)}) และ RSI(14) ที่ {rsi14:.1f} {macd_desc}",
-        [
-            f"เข้าซื้อ/เปิดออเดอร์เมื่อราคายืนเหนือโซน {fp(short_e_lo)} – {fp(short_e_hi)}",
-            f"แบ่งปิดทำกำไร 60% ที่เป้าแรก {fp(short_tp1)} และปล่อยรันที่เหลือไป {fp(short_tp2)}",
-            f"คุมความเสี่ยงเคร่งครัด ตั้ง Stop-Loss ไว้ที่ {fp(short_sl)} และเลื่อนกันทุนเมื่อบวกเกิน 1 เท่าของความเสี่ยง",
-        ],
+        (
+            f"Forex ATR {atr_pips} pips/วัน • ระยะ SL ~{s_sl_pips} pips / TP1 ~{s_tp1_pips} pips"
+            if is_forex
+            else f"คำนวณจากระยะทางสู่เป้า TP1 เทียบความเร็ววิ่งเฉลี่ย ATR ({fp(safe_atr)}/วัน)"
+        ),
+        (
+            f"ระบบเฉพาะ Forex Intraday: วิเคราะห์ EMA20 ({fp(e20)}), RSI(14) {rsi14:.1f} และโมเมนตัมในกรอบ M15–H1 ({macd_desc})"
+            if is_forex
+            else f"โฟกัสการเล่นรอบสั้นตามเส้น EMA20 ({fp(e20)}) และ RSI(14) ที่ {rsi14:.1f} {macd_desc}"
+        ),
+        (
+            [
+                f"ซอยแบ่งเข้า 2 ไม้ในโซนแนวรับ {fp(short_e_lo)} – {fp(short_e_hi)} (เน้นช่วงตลาด ลอนดอน–นิวยอร์ก)",
+                f"ตั้ง SL คุมความเสี่ยง ~{s_sl_pips} pips ที่ {fp(short_sl)} (จำกัดความเสี่ยง ≤ 1–2% ของพอร์ต)",
+                f"แบ่งปิด 50% ที่เป้า TP1 {fp(short_tp1)} (+{s_tp1_pips} pips) แล้วเลื่อน SL มาหน้าทุนเพื่อลุ้น {fp(short_tp2)}",
+            ]
+            if is_forex
+            else [
+                f"เข้าซื้อ/เปิดออเดอร์เมื่อราคายืนเหนือโซน {fp(short_e_lo)} – {fp(short_e_hi)}",
+                f"แบ่งปิดทำกำไร 60% ที่เป้าแรก {fp(short_tp1)} และปล่อยรันที่เหลือไป {fp(short_tp2)}",
+                f"คุมความเสี่ยงเคร่งครัด ตั้ง Stop-Loss ไว้ที่ {fp(short_sl)} และเลื่อนกันทุนเมื่อบวกเกิน 1 เท่าของความเสี่ยง",
+            ]
+        ),
     )
 
     # 2) MEDIUM-TERM PLAN (3M – 1Y)
@@ -779,9 +848,11 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
     m_dist = max(safe_atr * 2.0, med_tp1 - ((med_e_lo + med_e_hi) / 2.0))
     m_weeks_lo = int(clamp(round((m_dist / max(safe_atr * 0.40, 1e-9)) / 5.0), 2, 6))
     m_weeks_hi = int(clamp(round((m_dist / max(safe_atr * 0.18, 1e-9)) / 5.0), m_weeks_lo + 2, 14))
+    m_sl_pips = max(15, int(round(abs(((med_e_lo + med_e_hi) / 2.0) - med_sl) / max(pip_size, 1e-6)))) if is_forex else 0
+    m_tp1_pips = max(30, int(round(abs(med_tp1 - ((med_e_lo + med_e_hi) / 2.0)) / max(pip_size, 1e-6)))) if is_forex else 0
     med_plan = build_horizon_plan(
         "MEDIUM",
-        "ระยะกลาง (Swing / Position)",
+        "Swing Forex (H4 – D1)" if is_forex else "ระยะกลาง (Swing / Position)",
         "3M – 1Y",
         med_score,
         med_action,
@@ -792,17 +863,45 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
         med_tp2,
         med_sl,
         f"ประมาณ {m_weeks_lo}–{m_weeks_hi} สัปดาห์",
-        f"ประเมินจากระยะสวิงสู่แนวต้านหลักและแรงส่งรอบกลาง (ความผันผวน ~{ann_vol:.0f}%/ปี)",
-        f"ยึดโครงสร้าง EMA50 ({fp(e50)}) และ SMA200 ({fp(s200)}) เป็นแกนหลัก พร้อมกรองด้วยข่าวและโมเมนตัม",
-        [
-            f"ทยอยแบ่งเข้าสะสม 2 ไม้ในโซน {fp(med_e_lo)} – {fp(med_e_hi)} (ไม่ไล่ราคาตอน RSI สูง)",
-            f"ล็อกกำไรครึ่งหนึ่งเมื่อราคาชนเป้า {fp(med_tp1)} และลุ้นรอบใหญ่ที่ {fp(med_tp2)}",
-            f"ตั้งจุดคัตลอสเชิงโครงสร้างที่ {fp(med_sl)} เพื่อป้องกันการหลุดเทรนด์ระยะกลาง",
-        ],
+        (
+            f"Swing Forex ระยะ SL ~{m_sl_pips} pips • TP1 +{m_tp1_pips} pips • {fund_summary}"
+            if is_forex
+            else f"ประเมินจากระยะสวิงสู่แนวต้านหลักและแรงส่งรอบกลาง (ความผันผวน ~{ann_vol:.0f}%/ปี)"
+        ),
+        (
+            f"AI เฉพาะ Forex ผสาน {fund_summary} ร่วมกับแนวรับ EMA50 ({fp(e50)}) / SMA200 ({fp(s200)})"
+            if is_forex
+            else f"ยึดโครงสร้าง EMA50 ({fp(e50)}) และ SMA200 ({fp(s200)}) เป็นแกนหลัก พร้อมกรองด้วยข่าวและโมเมนตัม"
+        ),
+        (
+            [
+                f"คำนวณขนาด Lot จากกล่องคำนวณ Lot & Leverage โดยตั้ง SL ระยะ {m_sl_pips} pips ที่ {fp(med_sl)}",
+                f"ตั้ง Pending / แบ่งออก 2 ไม้ในโซน {fp(med_e_lo)} – {fp(med_e_hi)} (หลีกเลี่ยงช่วงประกาศข่าวแรง CPI/NFP)",
+                f"ล็อกกำไรครึ่งไม้แรกที่ {fp(med_tp1)} (+{m_tp1_pips} pips) แล้ว Trailing SL ตามแนวโน้มสู่ {fp(med_tp2)}",
+            ]
+            if is_forex
+            else [
+                f"ทยอยแบ่งเข้าสะสม 2 ไม้ในโซน {fp(med_e_lo)} – {fp(med_e_hi)} (ไม่ไล่ราคาตอน RSI สูง)",
+                f"ล็อกกำไรครึ่งหนึ่งเมื่อราคาชนเป้า {fp(med_tp1)} และลุ้นรอบใหญ่ที่ {fp(med_tp2)}",
+                f"ตั้งจุดคัตลอสเชิงโครงสร้างที่ {fp(med_sl)} เพื่อป้องกันการหลุดเทรนด์ระยะกลาง",
+            ]
+        ),
     )
 
     # 3) LONG-TERM PLAN (3Y – MAX)
-    long_score = int(clamp(round(fund_score * 0.50 + tech_score * 0.30 + sent_score * 0.20), 20, 96))
+    long_score = int(
+        clamp(
+            round(
+                (fund_score * 0.45 + tech_score * 0.40 + sent_score * 0.15)
+                if is_forex
+                else (tech_score * 0.55 + mom_score * 0.30 + sent_score * 0.15)
+                if (is_crypto or is_gold)
+                else (fund_score * 0.50 + tech_score * 0.30 + sent_score * 0.20)
+            ),
+            20,
+            96,
+        )
+    )
     long_action = "ENTRY" if (long_score >= 60 and rsi14 < 74) else ("EXIT" if long_score < 40 and price < s200 else "WAIT")
     long_trend = "แนวโน้มใหญ่ขาขึ้น (เหนือ SMA200)" if price >= s200 else "กำลังสร้างฐานระยะยาว (ใต้ SMA200)"
     long_e_lo = min(e50, s200, med_e_lo) * (0.992 if is_forex else 0.97)
@@ -814,7 +913,7 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
     l_months_hi = 9 if is_forex else 18
     long_plan = build_horizon_plan(
         "LONG",
-        "ระยะยาว (Core / Trend Following)",
+        "Macro Carry & Position (W1)" if is_forex else "ระยะยาว (Core / Trend Following)",
         "3Y – MAX",
         long_score,
         long_action,
@@ -825,13 +924,29 @@ def analyze_stock(payload: Dict[str, Any]) -> Dict[str, Any]:
         long_tp2,
         long_sl,
         f"ประมาณ {l_months_lo}–{l_months_hi} เดือน",
-        "อิงรอบวัฏจักรเศรษฐกิจ, โครงสร้าง SMA200 และเป้าราคา/แนวต้านระยะยาว",
-        f"เน้นถือครองตามแนวโน้มใหญ่เหนือ SMA200 ({fp(s200)}) โดยใช้จังหวะย่อลึกเป็นโอกาสทยอย DCA สะสมต้นทุน",
-        [
-            f"ทยอยแบ่งไม้สะสม (DCA) 3–4 รอบเมื่อราคาย่อลงใกล้โซน {fp(long_e_lo)} – {fp(long_e_hi)}",
-            f"ประเมินทบทวนพอร์ตเมื่อราคาขึ้นสู่เป้าระยะยาว {fp(long_tp1)} – {fp(long_tp2)}",
-            f"ทบทวนพื้นฐาน/นโยบายดอกเบี้ยใหม่หากราคาปิดสัปดาห์หลุด {fp(long_sl)}",
-        ],
+        (
+            "อิงวัฏจักรดอกเบี้ยนโยบายธนาคารกลาง (Carry Spread) และแนวโน้ม SMA200"
+            if is_forex
+            else "อิงรอบวัฏจักรเศรษฐกิจ, โครงสร้าง SMA200 และเป้าราคา/แนวต้านระยะยาว"
+        ),
+        (
+            f"เน้นเทรดตามกระแส Carry & Macro Trend เหนือ/ใต้ SMA200 ({fp(s200)}) โดยคุม Leverage ต่ำ (1:10–1:50)"
+            if is_forex
+            else f"เน้นถือครองตามแนวโน้มใหญ่เหนือ SMA200 ({fp(s200)}) โดยใช้จังหวะย่อลึกเป็นโอกาสทยอย DCA สะสมต้นทุน"
+        ),
+        (
+            [
+                "ลด Leverage เหลือไม่เกิน 1:20–1:50 เพื่อรับผลตอบแทน Carry และลดความเสี่ยงข้ามสัปดาห์",
+                f"ทยอยถือตามโซนโครงสร้าง {fp(long_e_lo)} – {fp(long_e_hi)} สู่เป้า Macro {fp(long_tp1)} – {fp(long_tp2)}",
+                f"ทบทวนเมื่อธนาคารกลางเปลี่ยนนโยบายดอกเบี้ยหรือหลุด {fp(long_sl)}",
+            ]
+            if is_forex
+            else [
+                f"ทยอยแบ่งไม้สะสม (DCA) 3–4 รอบเมื่อราคาย่อลงใกล้โซน {fp(long_e_lo)} – {fp(long_e_hi)}",
+                f"ประเมินทบทวนพอร์ตเมื่อราคาขึ้นสู่เป้าระยะยาว {fp(long_tp1)} – {fp(long_tp2)}",
+                f"ทบทวนพื้นฐาน/นโยบายดอกเบี้ยใหม่หากราคาปิดสัปดาห์หลุด {fp(long_sl)}",
+            ]
+        ),
     )
 
     return {

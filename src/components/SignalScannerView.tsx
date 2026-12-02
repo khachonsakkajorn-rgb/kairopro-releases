@@ -9,13 +9,11 @@ import {
   BellPlus,
   ChevronRight,
   ChevronDown,
-  SlidersHorizontal,
   Globe,
   Target,
   TrendingUp,
   TrendingDown,
   ShieldAlert,
-  X,
   Activity,
   Wallet,
   LayoutGrid,
@@ -232,7 +230,7 @@ interface SignalScannerViewProps {
   sectorFilter: SectorFilter;
   signalFilter: 'ALL' | SignalAction;
   openOnly: boolean;
-  sortBy: string;
+  showAdvanced: boolean;
   watchlist: string[];
   costNotes: Record<string, number>;
   onCategoryChange: (c: 'ALL' | 'WATCHLIST' | AssetCategory) => void;
@@ -240,7 +238,6 @@ interface SignalScannerViewProps {
   onSectorChange: (s: SectorFilter) => void;
   onSignalChange: (s: 'ALL' | SignalAction) => void;
   onOpenOnlyToggle: () => void;
-  onSortChange: (s: string) => void;
   onLoadMore: () => void;
   onSelectAsset: (asset: UniverseAssetItem) => void;
   onOpenPortfolio: () => void;
@@ -269,7 +266,7 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
   sectorFilter,
   signalFilter,
   openOnly,
-  sortBy,
+  showAdvanced,
   watchlist,
   costNotes,
   onCategoryChange,
@@ -277,15 +274,12 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
   onSectorChange,
   onSignalChange,
   onOpenOnlyToggle,
-  onSortChange,
   onLoadMore,
   onSelectAsset,
   onOpenPortfolio,
   onToggleWatchlist,
   onQuickCreateAlert,
 }) => {
-  const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
-
   const prefetchedRef = useRef<Map<string, number>>(new Map());
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -308,11 +302,6 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
 
   const isStarred = (asset: UniverseAssetItem) =>
     watchlist.includes(asset.id) || watchlist.includes(asset.symbol);
-
-  const activeAdvancedCount =
-    (trendingFilter !== 'NONE' ? 1 : 0) +
-    (sectorFilter !== 'ALL' && !sectorFilter.startsWith('FX_') ? 1 : 0) +
-    (openOnly ? 1 : 0);
 
   const totalSignals = Math.max(1, counts.entry + counts.wait + counts.exit);
   const entryPct = Math.round((counts.entry / totalSignals) * 100);
@@ -426,6 +415,100 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
     <div className="space-y-4">
       {/* 1. REDESIGNED VISUAL CATEGORY DOCK (RIGHT AT THE TOP — CLEAN, SPACIOUS & EFFORTLESS) */}
       <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_18px_rgba(17,17,17,0.03)] space-y-3.5">
+        {/* Collapsible Advanced Filter Drawer (Triggered from Top Header Bar Filter Button) */}
+        <AnimatePresence initial={false}>
+          {showAdvanced && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="overflow-hidden"
+            >
+              <div className="pb-3.5 border-b border-[#F1F5F9] space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="text-xs font-extrabold text-[#64748B]">ตัวกรองเพิ่มเติม</span>
+                  <button
+                    type="button"
+                    onClick={onOpenOnlyToggle}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                      openOnly
+                        ? 'bg-[#E8FBF0] border-[#00C853] text-[#008531]'
+                        : 'bg-[#F4F6FA] border-[#E2E7EE] text-[#475569]'
+                    }`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        openOnly ? 'bg-[#00C853] animate-pulse' : 'bg-[#94A3B8]'
+                      }`}
+                    />
+                    <span>เฉพาะตลาดเปิดสด</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  <span className="text-xs font-bold text-[#64748B] shrink-0">Trending:</span>
+                  {[
+                    { id: 'NONE', label: 'ทั้งหมด' },
+                    { id: 'WHALE_RACE', label: 'วาฬซิ่ง' },
+                    { id: 'SMALL_CAP_ROCKET', label: 'หุ้นจิ๋วพุ่งแรง' },
+                    { id: 'NEAR_XD', label: 'ใกล้ขึ้น XD' },
+                    { id: 'TOP_GAINERS', label: 'บวกแรง' },
+                    { id: 'TOP_LOSERS', label: 'ดิ่งแรง' },
+                    { id: 'ETF_HIGH_DIV', label: 'ETF ปันผล 10%+' },
+                    { id: 'MOST_ACTIVE', label: 'ซื้อขายสูงสุด' },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onTrendingChange(t.id as TrendingFilter)}
+                      className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
+                        trendingFilter === t.id
+                          ? 'bg-[#5DF591] text-[#111111]'
+                          : 'bg-[#F4F6FA] text-[#475569] hover:bg-[#EAEFF5]'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                {categoryFilter !== 'FOREX' && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    <span className="text-xs font-bold text-[#64748B] shrink-0">กลุ่มธุรกิจ:</span>
+                    {[
+                      { id: 'ALL', label: 'ทุกกลุ่ม' },
+                      { id: 'TECH', label: 'Tech' },
+                      { id: 'COMM', label: 'Comm' },
+                      { id: 'CONSUMER', label: 'Consumer' },
+                      { id: 'CONSUMER_DEF', label: 'Defensive' },
+                      { id: 'HEALTHCARE', label: 'Healthcare' },
+                      { id: 'INDUSTRIALS', label: 'Industrials' },
+                      { id: 'MATERIALS', label: 'Materials' },
+                      { id: 'REAL_ESTATE', label: 'Real Estate' },
+                      { id: 'UTILITIES', label: 'Utilities' },
+                      { id: 'FINANCE', label: 'Finance' },
+                    ].map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => onSectorChange(s.id as SectorFilter)}
+                        className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
+                          sectorFilter === s.id
+                            ? 'bg-[#111111] text-white'
+                            : 'bg-white border border-[#E4E9F0] text-[#475569]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <span className="text-xs font-black uppercase tracking-wider text-[#64748B]">
@@ -434,59 +517,6 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
             <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[#F4F6FA] text-[#475569] tabular-nums">
               {filteredTotal.toLocaleString()} รายการ
             </span>
-          </div>
-
-          {/* Right Controls: Advanced Filter Icon + Clear + Sort */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              title="ตัวกรองขั้นสูง"
-              aria-label="ตัวกรองขั้นสูง"
-              className={`relative h-8.5 px-3 rounded-full flex items-center gap-1.5 text-xs font-extrabold border transition cursor-pointer shrink-0 ${
-                showAdvanced || activeAdvancedCount > 0
-                  ? 'bg-[#111111] text-white border-[#111111]'
-                  : 'bg-[#F4F6FA] border-[#E5EAF0] text-[#475569] hover:text-[#111111]'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">กรอง</span>
-              {activeAdvancedCount > 0 && (
-                <span className="w-4 h-4 rounded-full bg-[#5DF591] text-[#111111] text-[9px] font-black flex items-center justify-center">
-                  {activeAdvancedCount}
-                </span>
-              )}
-            </button>
-
-            {(signalFilter !== 'ALL' ||
-              trendingFilter !== 'NONE' ||
-              sectorFilter !== 'ALL' ||
-              openOnly) && (
-              <button
-                type="button"
-                onClick={() => {
-                  onSignalChange('ALL');
-                  onTrendingChange('NONE');
-                  onSectorChange('ALL');
-                  if (openOnly) onOpenOnlyToggle();
-                }}
-                title="ล้างตัวกรองทั้งหมด"
-                className="w-8.5 h-8.5 rounded-full bg-[#FFF0F2] text-[#E11D48] hover:bg-[#FFE4E8] border border-[#FECDD3] flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            <select
-              value={sortBy}
-              onChange={(e) => onSortChange(e.target.value)}
-              className="h-8.5 px-3 rounded-full bg-[#F4F6FA] border border-[#E5EAF0] text-xs font-extrabold text-[#111111] cursor-pointer shrink-0"
-            >
-              <option value="POPULAR">ยอดนิยม</option>
-              <option value="SCORE_DESC">คะแนน AI สูงสุด</option>
-              <option value="CHANGE_DESC">บวกแรงสุด</option>
-              <option value="CHANGE_ASC">ย่อแรงสุด</option>
-            </select>
           </div>
         </div>
 
@@ -608,100 +638,6 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
             <ForexMarketZonesBar compact />
           </div>
         )}
-
-        {/* Collapsible Advanced Filter Drawer */}
-        <AnimatePresence initial={false}>
-          {showAdvanced && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="overflow-hidden"
-            >
-              <div className="pt-3 border-t border-[#F1F5F9] space-y-2.5">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <span className="text-xs font-extrabold text-[#64748B]">ตัวกรองเพิ่มเติม</span>
-                  <button
-                    type="button"
-                    onClick={onOpenOnlyToggle}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
-                      openOnly
-                        ? 'bg-[#E8FBF0] border-[#00C853] text-[#008531]'
-                        : 'bg-[#F4F6FA] border-[#E2E7EE] text-[#475569]'
-                    }`}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        openOnly ? 'bg-[#00C853] animate-pulse' : 'bg-[#94A3B8]'
-                      }`}
-                    />
-                    <span>เฉพาะตลาดเปิดสด</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  <span className="text-xs font-bold text-[#64748B] shrink-0">Trending:</span>
-                  {[
-                    { id: 'NONE', label: 'ทั้งหมด' },
-                    { id: 'WHALE_RACE', label: 'วาฬซิ่ง' },
-                    { id: 'SMALL_CAP_ROCKET', label: 'หุ้นจิ๋วพุ่งแรง' },
-                    { id: 'NEAR_XD', label: 'ใกล้ขึ้น XD' },
-                    { id: 'TOP_GAINERS', label: 'บวกแรง' },
-                    { id: 'TOP_LOSERS', label: 'ดิ่งแรง' },
-                    { id: 'ETF_HIGH_DIV', label: 'ETF ปันผล 10%+' },
-                    { id: 'MOST_ACTIVE', label: 'ซื้อขายสูงสุด' },
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => onTrendingChange(t.id as TrendingFilter)}
-                      className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
-                        trendingFilter === t.id
-                          ? 'bg-[#5DF591] text-[#111111]'
-                          : 'bg-[#F4F6FA] text-[#475569] hover:bg-[#EAEFF5]'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-
-                {categoryFilter !== 'FOREX' && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                    <span className="text-xs font-bold text-[#64748B] shrink-0">กลุ่มธุรกิจ:</span>
-                    {[
-                      { id: 'ALL', label: 'ทุกกลุ่ม' },
-                      { id: 'TECH', label: 'Tech' },
-                      { id: 'COMM', label: 'Comm' },
-                      { id: 'CONSUMER', label: 'Consumer' },
-                      { id: 'CONSUMER_DEF', label: 'Defensive' },
-                      { id: 'HEALTHCARE', label: 'Healthcare' },
-                      { id: 'INDUSTRIALS', label: 'Industrials' },
-                      { id: 'MATERIALS', label: 'Materials' },
-                      { id: 'REAL_ESTATE', label: 'Real Estate' },
-                      { id: 'UTILITIES', label: 'Utilities' },
-                      { id: 'FINANCE', label: 'Finance' },
-                    ].map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => onSectorChange(s.id as SectorFilter)}
-                        className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
-                          sectorFilter === s.id
-                            ? 'bg-[#111111] text-white'
-                            : 'bg-white border border-[#E4E9F0] text-[#475569]'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </section>
 
       {/* 2. LIVE MY PORTFOLIO MINI-PULSE STRIP (SHOWN WHEN USER HOLDS ASSETS) */}

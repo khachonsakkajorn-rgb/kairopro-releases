@@ -154,22 +154,12 @@ export const ForexMarketZonesBar: React.FC<{ compact?: boolean }> = ({ compact =
                         left: `${seg.leftPct.toFixed(2)}%`,
                         width: `${seg.widthPct.toFixed(2)}%`,
                       }}
-                      className={`absolute top-1 bottom-1 rounded-full flex items-center px-2 transition-all ${
+                      className={`absolute top-1 bottom-1 rounded-full transition-all ${
                         z.isOpen
                           ? 'bg-[#5DF591] shadow-[0_1px_6px_rgba(0,200,83,0.28)]'
                           : 'bg-[#DFE6EE] dark:bg-[#323236]'
                       }`}
-                    >
-                      {seg.widthPct > 22 && (
-                        <span
-                          className={`text-[9.5px] font-extrabold truncate ${
-                            z.isOpen ? 'text-[#111111]' : 'text-[#64748B]'
-                          }`}
-                        >
-                          {z.pairsHint}
-                        </span>
-                      )}
-                    </div>
+                    />
                   ))}
 
                   {/* Live Current Thai Time Needle */}

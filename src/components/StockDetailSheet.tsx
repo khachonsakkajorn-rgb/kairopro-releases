@@ -64,6 +64,7 @@ import {
   TechnicalMatrixSVG,
   TradeRangeTrackSVG,
 } from './VisualWidgets';
+import { computeForexPositionSizing } from '../engine/assetClassQuant';
 import {
   formatAssetPrice,
   formatAssetSymbol,
@@ -233,6 +234,9 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
 
   const [costInput, setCostInput] = useState<string>(savedCost ? String(savedCost) : '');
   const [planBudgetTHB, setPlanBudgetTHB] = useState<string>('10000');
+  const [fxRiskPct, setFxRiskPct] = useState<number>(1);
+  const [fxLeverage, setFxLeverage] = useState<number>(100);
+  const [fxSplitOrders, setFxSplitOrders] = useState<number>(2);
   const [copiedPlan, setCopiedPlan] = useState<boolean>(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -572,20 +576,57 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const exDivDate =
     formatThaiDateShort(asset.upcomingExDivTs) || formatThaiDateShort(asset.recentExDivTs);
 
-  // Position sizing math
+  // Position sizing math (equities vs dedicated institutional Forex Lot / Leverage calculator)
   const budgetTHBNum = Math.max(0, parseFloat(planBudgetTHB) || 0);
+  const fxSizing = useMemo(() => {
+    if (!isForex) return null;
+    const refEntry =
+      activePlan.action === 'ENTRY'
+        ? liveMainPrice
+        : (activePlan.entryLow + activePlan.entryHigh) / 2;
+    const slPipsDist = Math.max(
+      5,
+      Math.round(Math.abs(refEntry - activePlan.stopLoss) / Math.max(0.00001, fxPipSize))
+    );
+    const tp1PipsDist = Math.max(
+      5,
+      Math.round(Math.abs(activePlan.takeProfit1 - refEntry) / Math.max(0.00001, fxPipSize))
+    );
+    return computeForexPositionSizing({
+      symbol: asset.symbol,
+      livePrice: liveMainPrice,
+      usdThbRate: fxRate,
+      pipSize: fxPipSize,
+      slPips: slPipsDist,
+      tp1Pips: tp1PipsDist,
+      budgetTHB: budgetTHBNum,
+      riskPct: fxRiskPct,
+      leverage: fxLeverage,
+      splitOrders: fxSplitOrders,
+    });
+  }, [
+    isForex,
+    activePlan,
+    liveMainPrice,
+    fxPipSize,
+    asset.symbol,
+    fxRate,
+    budgetTHBNum,
+    fxRiskPct,
+    fxLeverage,
+    fxSplitOrders,
+  ]);
+
   const budgetNative =
     asset.currency === 'USD' ? budgetTHBNum / Math.max(1, fxRate) : budgetTHBNum;
   const estShares = liveMainPrice > 0 ? budgetNative / liveMainPrice : 0;
-  const estProfitTHB = isForex
-    ? budgetTHBNum *
-      (Math.max(0, activePlan.takeProfit1 - liveMainPrice) / Math.max(0.00001, liveMainPrice))
+  const estProfitTHB = fxSizing
+    ? fxSizing.estProfitTHB
     : estShares *
       Math.max(0, activePlan.takeProfit1 - liveMainPrice) *
       (asset.currency === 'USD' ? fxRate : 1);
-  const estLossTHB = isForex
-    ? budgetTHBNum *
-      (Math.max(0, liveMainPrice - activePlan.stopLoss) / Math.max(0.00001, liveMainPrice))
+  const estLossTHB = fxSizing
+    ? fxSizing.estLossTHB
     : estShares *
       Math.max(0, liveMainPrice - activePlan.stopLoss) *
       (asset.currency === 'USD' ? fxRate : 1);
@@ -2133,37 +2174,52 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
             </div>
           </motion.section>
 
-          {/* B. QUICK POSITION SIZER & RISK/REWARD VISUAL BAR */}
+          {/* B. QUICK POSITION SIZER (Dedicated Forex Lot / Split Orders / Leverage OR Equity Simulator) */}
           <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-[#E8FBF0] text-[#009939] flex items-center justify-center shrink-0">
                   <Calculator className="w-4 h-4" />
                 </div>
-                <h3 className="text-sm font-black text-[#111111]">จำลองงบ & ผลตอบแทน</h3>
+                <h3 className="text-sm font-black text-[#111111] truncate">
+                  {isForex ? 'คำนวณ Lot, การออกไม้ & Leverage' : 'จำลองงบ & ผลตอบแทน'}
+                </h3>
               </div>
-              <span className="text-xs font-extrabold text-[#64748B] tabular-nums">
-                {isForex
-                  ? `~${(budgetTHBNum / Math.max(1, fxRate) / 100000).toFixed(2)} Lot`
+              <span className="text-xs font-black text-[#008531] bg-[#E8FBF0] px-2.5 py-1 rounded-full tabular-nums shrink-0">
+                {isForex && fxSizing
+                  ? `${fxSizing.totalLots.toFixed(2)} Lot`
                   : `${formatShares(estShares)} หุ้น`}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {[3000, 10000, 30000, 50000, 100000].map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setPlanBudgetTHB(String(v))}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer ${
-                    Number(planBudgetTHB) === v
-                      ? 'bg-[#111111] text-white'
-                      : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
-                  }`}
-                >
-                  ฿{(v / 1000).toFixed(0)}k
-                </button>
-              ))}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#64748B]">
+                <span>{isForex ? 'เงินทุนในพอร์ต Forex (Balance)' : 'งบลงทุนจำลอง'}</span>
+                {isForex && fxSizing && (
+                  <span className="text-[#111111] font-extrabold tabular-nums">
+                    ออก {fxSizing.orders} ไม้ × {fxSizing.perOrderLot.toFixed(2)} Lot
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(isForex
+                  ? [5000, 15000, 30000, 50000, 100000]
+                  : [3000, 10000, 30000, 50000, 100000]
+                ).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setPlanBudgetTHB(String(v))}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer ${
+                      Number(planBudgetTHB) === v
+                        ? 'bg-[#111111] text-white'
+                        : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
+                    }`}
+                  >
+                    ฿{(v / 1000).toFixed(0)}k
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="bg-[#FAFBFD] rounded-2xl border border-[#EAEEF4] px-3.5 py-2 flex items-center gap-2">
@@ -2177,6 +2233,94 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                 className="w-full bg-transparent text-sm font-black text-[#111111] tabular-nums focus:outline-none"
               />
             </div>
+
+            {isForex && fxSizing && (
+              <div className="space-y-2.5 pt-0.5">
+                {/* Risk % Per Trade */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-[#64748B]">ความเสี่ยงต่อแผน (Risk)</span>
+                  <div className="flex items-center gap-1">
+                    {[0.5, 1, 2, 3].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setFxRiskPct(r)}
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
+                          fxRiskPct === r
+                            ? 'bg-[#5DF591] text-[#111111]'
+                            : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
+                        }`}
+                      >
+                        {r}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Leverage Selector */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-[#64748B]">เลเวอเรจ (Leverage)</span>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {[50, 100, 200, 500, 1000].map((lv) => (
+                      <button
+                        key={lv}
+                        type="button"
+                        onClick={() => setFxLeverage(lv)}
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
+                          fxLeverage === lv
+                            ? 'bg-[#111111] text-white'
+                            : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
+                        }`}
+                      >
+                        1:{lv}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Split Orders Count */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-[#64748B]">การซอยออกไม้</span>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3].map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setFxSplitOrders(cnt)}
+                        className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
+                          fxSplitOrders === cnt
+                            ? 'bg-[#111111] text-white'
+                            : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
+                        }`}
+                      >
+                        {cnt} ไม้
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Forex Margin & Pips Summary Box */}
+                <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+                  <div>
+                    <div className="font-bold text-[#64748B]">Margin ที่ใช้ (1:{fxLeverage})</div>
+                    <div className="font-black text-[#111111] mt-0.5">
+                      ฿{fxSizing.marginRequiredTHB.toLocaleString()} (${fxSizing.marginRequiredUSD.toFixed(0)})
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-bold text-[#64748B]">ระยะ SL / TP1</div>
+                    <div className="font-black text-[#111111] mt-0.5">
+                      {fxSizing.slPips} / {fxSizing.tp1Pips} pips
+                    </div>
+                  </div>
+                  {fxSizing.marginUsagePct > 60 && (
+                    <div className="col-span-2 text-[10px] font-extrabold text-[#B45309] bg-[#FFF9EB] rounded-lg px-2 py-1">
+                      ใช้ Margin {fxSizing.marginUsagePct}% ของพอร์ต ระวัง Over-Leverage หรือเพิ่ม Leverage
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Visual Green Reward vs Red Risk Split Bar */}
             <div className="space-y-1.5">

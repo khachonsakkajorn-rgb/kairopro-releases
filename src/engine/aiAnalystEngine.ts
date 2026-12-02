@@ -9,6 +9,8 @@ import {
   TradeHorizon,
   UniverseAssetItem,
 } from '../types';
+import { getForexMacroCarry } from './assetClassQuant';
+import { getForexGlobalClockSummary } from '../utils/forexZones';
 
 function safeNum(val: unknown, fallback: number | null = null): number | null {
   if (val === null || val === undefined) return fallback;
@@ -780,7 +782,10 @@ export function runOnDeviceAIAnalyst(payload: {
   else if (accRatio <= 0.72) momScore -= 6;
   momScore = clamp(Math.round(momScore), 15, 96);
 
-  // 3. Fundamental & Valuation
+  // 3. Dedicated Asset-Class Macro / Fundamental / Flow Pillar
+  const isCrypto = category === 'CRYPTO';
+  const isGold = category === 'GOLD';
+  const isEtf = category === 'US_ETF';
   const pe = safeNum(item.peRatio);
   const divY = safeNum(item.divYield);
   const roe = safeNum(item.roe);
@@ -788,52 +793,111 @@ export function runOnDeviceAIAnalyst(payload: {
   const dte = safeNum(item.debtToEquity);
   const target1y = safeNum(item.targetPrice1Y);
   const upsidePct = target1y && price > 0 ? ((target1y - price) / price) * 100 : null;
+  const fxCarry = isForex ? getForexMacroCarry(symbol) : null;
+  const fxClock = isForex ? getForexGlobalClockSummary() : null;
 
   let fundScore = 55;
   const fundNotes: string[] = [];
-  if (pe !== null && pe > 0) {
-    if (pe <= 16) {
-      fundScore += 12;
-      fundNotes.push(`P/E ${pe.toFixed(1)}x (มูลค่าคุ้มค่า)`);
-    } else if (pe <= 30) {
-      fundScore += 5;
-      fundNotes.push(`P/E ${pe.toFixed(1)}x (ระดับเหมาะสม)`);
-    } else if (pe > 50) {
-      fundScore -= 8;
-      fundNotes.push(`P/E ${pe.toFixed(1)}x (พรีเมียมสูง)`);
-    } else {
-      fundNotes.push(`P/E ${pe.toFixed(1)}x`);
+
+  if (isForex && fxCarry) {
+    // Pure FX Macro Engine: Central Bank Carry Differential + ADX Trend Regime (ZERO Equity P/E pollution!)
+    fundScore = fxCarry.carryScore;
+    if (isStrongUptrend) fundScore += 8;
+    else if (isStrongDowntrend) fundScore -= 8;
+    if (fxClock?.isOverlap) {
+      fundScore += 4;
+      fundNotes.push(`สภาพคล่องสูง (${fxClock.activeZonesLabelThai})`);
     }
-  }
-  if (upsidePct !== null) {
-    if (upsidePct >= 18) {
+    fundNotes.push(fxCarry.noteThai);
+    chartPatterns.push(
+      fxCarry.rateDiff >= 0.75
+        ? `Carry บวก (${fxCarry.base} > ${fxCarry.quote} +${fxCarry.rateDiff.toFixed(1)}%)`
+        : fxCarry.rateDiff <= -0.75
+        ? `Swap ลบ (${fxCarry.base} < ${fxCarry.quote})`
+        : `นโยบาย ${fxCarry.base}/${fxCarry.quote} สมดุล`
+    );
+  } else if (isCrypto) {
+    // Pure Crypto Engine: 24/7 Liquidity Flow, Squeeze Breakout & Drawdown Mean-Reversion
+    fundScore = 52;
+    if (bbWidth < 7.5 && price >= e20) {
       fundScore += 14;
-      fundNotes.push(`อัพไซด์เป้านักวิเคราะห์ +${upsidePct.toFixed(1)}%`);
-    } else if (upsidePct >= 6) {
-      fundScore += 7;
-      fundNotes.push(`อัพไซด์เป้า 1 ปี +${upsidePct.toFixed(1)}%`);
-    } else if (upsidePct < -5) {
+      fundNotes.push('Bollinger Squeeze บีบตัวรอเลือกทางฝั่งขึ้น (Breakout Setup)');
+    }
+    if (ddFrom60h <= -22 && rsi14 <= 46) {
+      fundScore += 12;
+      fundNotes.push(`ย่อฐานจาก High 60D (${ddFrom60h.toFixed(1)}%) เข้าโซนสะสมรอบใหม่`);
+    } else if (ddFrom60h >= -3 && rsi14 >= 68) {
       fundScore -= 10;
-      fundNotes.push(`ราคาเกินเป้านักวิเคราะห์ (${upsidePct.toFixed(1)}%)`);
     }
-  }
-  if (roe !== null && roe >= 15) {
-    fundScore += 8;
-    fundNotes.push(`ROE แกร่ง ${roe.toFixed(1)}%`);
-  }
-  if (revG !== null) {
-    if (revG >= 15) {
+    if (accRatio >= 1.3 || volRatio >= 1.4) {
       fundScore += 8;
-      fundNotes.push(`รายได้โต +${revG.toFixed(1)}% YoY`);
-    } else if (revG < -5) {
-      fundScore -= 8;
+      fundNotes.push(`กระแสวอลุ่ม 24/7 สะสมเด่น (${accRatio.toFixed(2)}x)`);
     }
+  } else if (isGold) {
+    // Pure Commodities & Metals Engine: Demand Zone + Safe-Haven Breakout
+    fundScore = 54;
+    if (price > e50 && price >= s200) {
+      fundScore += 12;
+      fundNotes.push('โครงสร้างสินค้าโภคภัณฑ์แข็งแกร่งเหนือ EMA50/SMA200');
+    }
+    if (ddFrom60h <= -8 && rsi14 <= 45) {
+      fundScore += 10;
+      fundNotes.push(`ย่อพักฐานเข้าโซน Demand (${ddFrom60h.toFixed(1)}% จาก High)`);
+    }
+    if (struct.poc && price >= struct.poc * 0.985 && price <= struct.poc * 1.03) {
+      fundScore += 6;
+      fundNotes.push(`ยืนเหนือโซนสะสมหลัก POC ${fp(struct.poc)}`);
+    }
+  } else {
+    // Equities & ETFs Quantitative Valuation Engine
+    if (pe !== null && pe > 0) {
+      if (pe <= 16) {
+        fundScore += 12;
+        fundNotes.push(`P/E ${pe.toFixed(1)}x (มูลค่าคุ้มค่า)`);
+      } else if (pe <= 30) {
+        fundScore += 5;
+        fundNotes.push(`P/E ${pe.toFixed(1)}x (ระดับเหมาะสม)`);
+      } else if (pe > 50) {
+        fundScore -= 8;
+        fundNotes.push(`P/E ${pe.toFixed(1)}x (พรีเมียมสูง)`);
+      } else {
+        fundNotes.push(`P/E ${pe.toFixed(1)}x`);
+      }
+    }
+    if (upsidePct !== null) {
+      if (upsidePct >= 18) {
+        fundScore += 14;
+        fundNotes.push(`อัพไซด์เป้านักวิเคราะห์ +${upsidePct.toFixed(1)}%`);
+      } else if (upsidePct >= 6) {
+        fundScore += 7;
+        fundNotes.push(`อัพไซด์เป้า 1 ปี +${upsidePct.toFixed(1)}%`);
+      } else if (upsidePct < -5) {
+        fundScore -= 10;
+        fundNotes.push(`ราคาเกินเป้านักวิเคราะห์ (${upsidePct.toFixed(1)}%)`);
+      }
+    }
+    if (roe !== null && roe >= 15) {
+      fundScore += 8;
+      fundNotes.push(`ROE แกร่ง ${roe.toFixed(1)}%`);
+    }
+    if (revG !== null) {
+      if (revG >= 15) {
+        fundScore += 8;
+        fundNotes.push(`รายได้โต +${revG.toFixed(1)}% YoY`);
+      } else if (revG < -5) {
+        fundScore -= 8;
+      }
+    }
+    if (divY !== null && divY >= (isEtf ? 2.5 : 3.5)) {
+      fundScore += 6;
+      fundNotes.push(`ปันผลเด่น ${divY.toFixed(2)}%`);
+    }
+    if (isEtf && ddFrom60h <= -8 && price >= s200 * 0.96) {
+      fundScore += 8;
+      fundNotes.push('จังหวะย่อ DCA ดัชนีระยะยาว');
+    }
+    if (dte !== null && dte > 180) fundScore -= 6;
   }
-  if (divY !== null && divY >= 3.5) {
-    fundScore += 6;
-    fundNotes.push(`ปันผลเด่น ${divY.toFixed(2)}%`);
-  }
-  if (dte !== null && dte > 180) fundScore -= 6;
   fundScore = clamp(Math.round(fundScore), 20, 96);
 
   // 4. News Sentiment & Institutional Flow
@@ -857,11 +921,18 @@ export function runOnDeviceAIAnalyst(payload: {
     else if (backtest.expectancyR <= -0.25 && backtest.winRatePct < 42) edgeDelta = -5;
   }
 
-  const conviction = clamp(
-    Math.round(techScore * 0.36 + momScore * 0.25 + fundScore * 0.24 + sentScore * 0.15) + edgeDelta,
-    18,
-    96
-  );
+  // Dedicated Asset-Class Conviction Weighting
+  const rawWeightedConviction = isForex
+    ? techScore * 0.44 + momScore * 0.34 + fundScore * 0.12 + sentScore * 0.1
+    : isCrypto
+    ? techScore * 0.4 + momScore * 0.44 + fundScore * 0.06 + sentScore * 0.1
+    : isGold
+    ? techScore * 0.42 + momScore * 0.33 + fundScore * 0.12 + sentScore * 0.13
+    : isEtf
+    ? techScore * 0.34 + momScore * 0.22 + fundScore * 0.3 + sentScore * 0.14
+    : techScore * 0.36 + momScore * 0.25 + fundScore * 0.24 + sentScore * 0.15;
+
+  const conviction = clamp(Math.round(rawWeightedConviction) + edgeDelta, 18, 96);
 
   // 5. Structural Pivot & Volume-Profile Anchored Entry / SL / TP1 / TP2
   const rPx = (v: number) => Number(v.toFixed(pxDec));
@@ -986,9 +1057,13 @@ export function runOnDeviceAIAnalyst(payload: {
   const sDaysLo = clamp(Math.round(sDist / Math.max(safeAtr * 0.65, 1e-9)), 2, 7);
   const sDaysHi = clamp(Math.round(sDist / Math.max(safeAtr * 0.28, 1e-9)), sDaysLo + 2, 14);
 
+  const atrPips = isForex ? Math.round(atr14 / Math.max(pipSize, 1e-6)) : 0;
+  const sSlPips = isForex ? Math.max(8, Math.round(Math.abs(((shortELo + shortEHi) / 2) - shortSl) / Math.max(pipSize, 1e-6))) : 0;
+  const sTp1Pips = isForex ? Math.max(15, Math.round(Math.abs(shortTp1 - ((shortELo + shortEHi) / 2)) / Math.max(pipSize, 1e-6))) : 0;
+
   const shortPlan = buildInstitutionalPlan(
     'SHORT',
-    'ระยะสั้น (Day / Short Swing)',
+    isForex ? 'Intraday / Scalping (M15–H1)' : 'ระยะสั้น (Day / Short Swing)',
     '1D – 1M',
     shortScore,
     shortRawAction,
@@ -998,14 +1073,24 @@ export function runOnDeviceAIAnalyst(payload: {
     shortTp1,
     shortTp2,
     shortSl,
-    `ประมาณ ${sDaysLo}–${sDaysHi} วันทำการ`,
-    `อิงแนวรับ-แนวต้าน Swing จริงและอัตราการวิ่ง ATR (${fp(safeAtr)}/วัน)`,
-    `วิเคราะห์โครงสร้างระยะสั้นจาก EMA20 (${fp(e20)}), ADX ${Math.round(adxData.adx)} และ StochRSI ${Math.round(stochRsi)}`,
-    [
-      `ตั้งรับเข้าซื้อแบบแบ่งไม้ในโซนแนวรับโครงสร้าง ${fp(shortELo)} – ${fp(shortEHi)}`,
-      `แบ่งล็อกกำไร 50–60% ที่แนวต้าน ${fp(shortTp1)} แล้วเลื่อน SL มาที่ทุน (Breakeven) เพื่อลุ้น ${fp(shortTp2)}`,
-      `คุมความเสี่ยงเคร่งครัด ตัดขาดทุนทันทีหากแท่งปิดหลุดแนวรับโครงสร้าง ${fp(shortSl)}`,
-    ]
+    isForex ? `ประมาณ ${sDaysLo}–${sDaysHi} วัน (${fxClock?.activeZonesLabelThai || 'Session 24/5'})` : `ประมาณ ${sDaysLo}–${sDaysHi} วันทำการ`,
+    isForex
+      ? `คำนวณจาก Forex ATR (${atrPips} pips/วัน) • ระยะ SL ~${sSlPips} pips / TP1 ~${sTp1Pips} pips`
+      : `อิงแนวรับ-แนวต้าน Swing จริงและอัตราการวิ่ง ATR (${fp(safeAtr)}/วัน)`,
+    isForex
+      ? `ระบบเฉพาะ Forex Intraday: โครงสร้าง EMA20 (${fp(e20)}), ADX ${Math.round(adxData.adx)}, StochRSI ${Math.round(stochRsi)} (${fxClock?.activeZonesLabelThai || '24/5'})`
+      : `วิเคราะห์โครงสร้างระยะสั้นจาก EMA20 (${fp(e20)}), ADX ${Math.round(adxData.adx)} และ StochRSI ${Math.round(stochRsi)}`,
+    isForex
+      ? [
+          `ซอยแบ่งเข้า 2 ไม้ในโซนแนวรับ ${fp(shortELo)} – ${fp(shortEHi)} (แนะนำเทรดช่วงสภาพคล่องสูง ลอนดอน–นิวยอร์ก)`,
+          `ตั้ง SL คุมความเสี่ยง ~${sSlPips} pips ที่ ${fp(shortSl)} (ไม่เกิน 1–2% ของพอร์ต)`,
+          `แบ่งปิด 50% ที่ TP1 ${fp(shortTp1)} (+${sTp1Pips} pips) แล้วเลื่อน SL มาหน้าทุน (Breakeven) เพื่อรันต่อ ${fp(shortTp2)}`,
+        ]
+      : [
+          `ตั้งรับเข้าซื้อแบบแบ่งไม้ในโซนแนวรับโครงสร้าง ${fp(shortELo)} – ${fp(shortEHi)}`,
+          `แบ่งล็อกกำไร 50–60% ที่แนวต้าน ${fp(shortTp1)} แล้วเลื่อน SL มาที่ทุน (Breakeven) เพื่อลุ้น ${fp(shortTp2)}`,
+          `คุมความเสี่ยงเคร่งครัด ตัดขาดทุนทันทีหากแท่งปิดหลุดแนวรับโครงสร้าง ${fp(shortSl)}`,
+        ]
   );
 
   // 2) MEDIUM-TERM PLAN (3M – 1Y)
@@ -1034,10 +1119,12 @@ export function runOnDeviceAIAnalyst(payload: {
   const mDist = Math.max(safeAtr * 2.0, medTp1 - (medELo + medEHi) / 2);
   const mWeeksLo = clamp(Math.round(mDist / Math.max(safeAtr * 0.4, 1e-9) / 5), 2, 6);
   const mWeeksHi = clamp(Math.round(mDist / Math.max(safeAtr * 0.18, 1e-9) / 5), mWeeksLo + 2, 14);
+  const mSlPips = isForex ? Math.max(15, Math.round(Math.abs(((medELo + medEHi) / 2) - medSl) / Math.max(pipSize, 1e-6))) : 0;
+  const mTp1Pips = isForex ? Math.max(30, Math.round(Math.abs(medTp1 - ((medELo + medEHi) / 2)) / Math.max(pipSize, 1e-6))) : 0;
 
   const medPlan = buildInstitutionalPlan(
     'MEDIUM',
-    'ระยะกลาง (Swing / Position)',
+    isForex ? 'Swing Forex (H4 – D1)' : 'ระยะกลาง (Swing / Position)',
     '3M – 1Y',
     medScore,
     medRawAction,
@@ -1048,17 +1135,31 @@ export function runOnDeviceAIAnalyst(payload: {
     medTp2,
     medSl,
     `ประมาณ ${mWeeksLo}–${mWeeksHi} สัปดาห์`,
-    `ประเมินจาก Swing Resistance + Volume POC และความผันผวน ~${annVol.toFixed(0)}%/ปี`,
-    `ยึดแนวรับโครงสร้าง + EMA50 (${fp(e50)}) / SMA200 (${fp(s200)}) ผสานกระแสเงินทุน CMF และสัญญาณข่าวจริง`,
-    [
-      `ทยอยเข้าสะสม 2 ไม้ในโซนได้เปรียบ ${fp(medELo)} – ${fp(medEHi)} (หลีกเลี่ยงการไล่ราคา)`,
-      `ล็อกกำไรครึ่งหนึ่งที่เป้า ${fp(medTp1)} และปล่อยรันตามเทรนด์สู่ ${fp(medTp2)}`,
-      `ตั้งจุดคัตลอสเชิงโครงสร้างที่ ${fp(medSl)} หากหลุดฐาน Swing Low เพื่อปกป้องเงินต้น`,
-    ]
+    isForex
+      ? `Swing Forex ระยะ SL ~${mSlPips} pips • เป้า TP1 +${mTp1Pips} pips • ${fxCarry?.noteThai || ''}`
+      : `ประเมินจาก Swing Resistance + Volume POC และความผันผวน ~${annVol.toFixed(0)}%/ปี`,
+    isForex
+      ? `AI เฉพาะ Forex ผสาน ${fxCarry?.noteThai || ''} ร่วมกับโครงสร้าง EMA50 (${fp(e50)}) / SMA200 (${fp(s200)})`
+      : `ยึดแนวรับโครงสร้าง + EMA50 (${fp(e50)}) / SMA200 (${fp(s200)}) ผสานกระแสเงินทุน CMF และสัญญาณข่าวจริง`,
+    isForex
+      ? [
+          `คำนวณขนาด Lot จากหน้า "คำนวณ Lot & Leverage" โดยเผื่อ Stop-Loss ระยะ ${mSlPips} pips ที่ ${fp(medSl)}`,
+          `ตั้ง Pending Limit / แบ่งออก 2 ไม้ในโซน Demand ${fp(medELo)} – ${fp(medEHi)} (หลีกเลี่ยงช่วงประกาศ CPI/NFP 30 นาที)`,
+          `ล็อกกำไรครึ่งไม้แรกที่ ${fp(medTp1)} (+${mTp1Pips} pips) แล้ว Trailing SL ตามแนวโน้มสู่ ${fp(medTp2)}`,
+        ]
+      : [
+          `ทยอยเข้าสะสม 2 ไม้ในโซนได้เปรียบ ${fp(medELo)} – ${fp(medEHi)} (หลีกเลี่ยงการไล่ราคา)`,
+          `ล็อกกำไรครึ่งหนึ่งที่เป้า ${fp(medTp1)} และปล่อยรันตามเทรนด์สู่ ${fp(medTp2)}`,
+          `ตั้งจุดคัตลอสเชิงโครงสร้างที่ ${fp(medSl)} หากหลุดฐาน Swing Low เพื่อปกป้องเงินต้น`,
+        ]
   );
 
   // 3) LONG-TERM PLAN (3Y – MAX)
-  const longScore = clamp(Math.round(fundScore * 0.5 + techScore * 0.3 + sentScore * 0.2), 20, 96);
+  const longScore = isForex
+    ? clamp(Math.round(fundScore * 0.45 + techScore * 0.4 + sentScore * 0.15), 20, 96)
+    : isCrypto || isGold
+    ? clamp(Math.round(techScore * 0.55 + momScore * 0.3 + sentScore * 0.15), 20, 96)
+    : clamp(Math.round(fundScore * 0.5 + techScore * 0.3 + sentScore * 0.2), 20, 96);
   const longRawAction: SignalAction =
     longScore >= 62 && rsi14 < 73 ? 'ENTRY' : longScore < 40 && price < s200 ? 'EXIT' : 'WAIT';
   const longTrend =
@@ -1071,7 +1172,7 @@ export function runOnDeviceAIAnalyst(payload: {
 
   const longPlan = buildInstitutionalPlan(
     'LONG',
-    'ระยะยาว (Core / Trend Following)',
+    isForex ? 'Macro Carry & Position (W1)' : 'ระยะยาว (Core / Trend Following)',
     '3Y – MAX',
     longScore,
     longRawAction,
@@ -1082,13 +1183,23 @@ export function runOnDeviceAIAnalyst(payload: {
     longTp2,
     longSl,
     isForex ? 'ประมาณ 3–9 เดือน' : 'ประมาณ 6–18 เดือน',
-    'อิงรอบวัฏจักรเศรษฐกิจ, โครงสร้าง SMA200 และเป้าราคา/แนวต้านระยะยาว',
-    `เน้นสะสมตามแนวโน้มใหญ่เหนือ SMA200 (${fp(s200)}) ใช้จังหวะย่อลงหาฐาน Volume Profile เป็นจุด DCA`,
-    [
-      `ทยอยแบ่งไม้สะสม (DCA) 3–4 รอบเมื่อราคาย่อเข้าโซน ${fp(longELo)} – ${fp(longEHi)}`,
-      `ประเมินทบทวนพอร์ตเมื่อราคาขึ้นสู่เป้าระยะยาว ${fp(longTp1)} – ${fp(longTp2)}`,
-      `ทบทวนพื้นฐานใหม่หากราคาปิดสัปดาห์หลุด ${fp(longSl)}`,
-    ]
+    isForex
+      ? 'อิงวัฏจักรดอกเบี้ยนโยบายธนาคารกลาง (Carry Spread) และแนวโน้ม SMA200'
+      : 'อิงรอบวัฏจักรเศรษฐกิจ, โครงสร้าง SMA200 และเป้าราคา/แนวต้านระยะยาว',
+    isForex
+      ? `เน้นเทรดตามกระแส Carry & Macro Trend เหนือ/ใต้ SMA200 (${fp(s200)}) โดยคุม Leverage ต่ำ (1:10–1:50)`
+      : `เน้นสะสมตามแนวโน้มใหญ่เหนือ SMA200 (${fp(s200)}) ใช้จังหวะย่อลงหาฐาน Volume Profile เป็นจุด DCA`,
+    isForex
+      ? [
+          `ลด Leverage เหลือไม่เกิน 1:20–1:50 เพื่อรับดอกเบี้ย Carry และลดแรงเหวี่ยงข้ามสัปดาห์`,
+          `ทยอยถือตามโซนโครงสร้างใหญ่ ${fp(longELo)} – ${fp(longEHi)} สู่เป้า Macro ${fp(longTp1)} – ${fp(longTp2)}`,
+          `ปิดทบทวนหากธนาคารกลางเปลี่ยนทิศทางดอกเบี้ยหรือหลุด ${fp(longSl)}`,
+        ]
+      : [
+          `ทยอยแบ่งไม้สะสม (DCA) 3–4 รอบเมื่อราคาย่อเข้าโซน ${fp(longELo)} – ${fp(longEHi)}`,
+          `ประเมินทบทวนพอร์ตเมื่อราคาขึ้นสู่เป้าระยะยาว ${fp(longTp1)} – ${fp(longTp2)}`,
+          `ทบทวนพื้นฐานใหม่หากราคาปิดสัปดาห์หลุด ${fp(longSl)}`,
+        ]
   );
 
   // Verdict synchronized cleanly with the gated Medium-term institutional plan!
@@ -1140,7 +1251,6 @@ export function runOnDeviceAIAnalyst(payload: {
     ? ` • สถิติย้อนหลัง 1 ปี (${backtest.trades} สัญญาณ): โอกาสชนะ ${backtest.winRatePct}% (Expectancy ${backtest.expectancyR >= 0 ? '+' : ''}${backtest.expectancyR}R)`
     : '';
 
-  const atrPips = isForex ? Math.round(atr14 / Math.max(pipSize, 1e-6)) : 0;
   const atrLabel = isForex ? `ATR ${fp(atr14)}/วัน ≈ ${atrPips} pips` : `ATR ${fp(atr14)}/วัน`;
 
   const chartAnalysisThai = `กราฟของ ${displaySym} ${trendDesc} โดยมี ${rsiDesc}, ${macdDesc} และความผันผวน ~${annVol.toFixed(
