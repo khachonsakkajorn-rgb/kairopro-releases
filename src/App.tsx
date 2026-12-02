@@ -1330,19 +1330,24 @@ export const App: React.FC = () => {
             )}
           </AnimatePresence>
 
-          {/* Subtle Copyright Footer */}
-          <footer className="mt-8 pt-4 border-t border-[#E5EAF0]/70 flex items-center justify-center gap-2 text-[11px] font-semibold text-[#94A3B8] flex-wrap">
-            <span>© {new Date().getFullYear()} Mr.KAJORN</span>
-            <span>•</span>
-            <span>KairoPro — สงวนลิขสิทธิ์</span>
-            <span>•</span>
-            <button
-              type="button"
-              onClick={() => setShowUpdateModal(true)}
-              className="hover:text-[#111111] underline decoration-dotted underline-offset-2 transition cursor-pointer tabular-nums"
-            >
-              v{APP_VERSION} (อัปเดตซอฟต์แวร์)
-            </button>
+          {/* Subtle Copyright & Risk Disclaimer Footer */}
+          <footer className="mt-8 pt-4 border-t border-[#E5EAF0]/70 space-y-1.5 text-center">
+            <div className="flex items-center justify-center gap-2 text-[11px] font-semibold text-[#94A3B8] flex-wrap">
+              <span>© {new Date().getFullYear()} Mr.KAJORN</span>
+              <span>•</span>
+              <span>KairoPro — สงวนลิขสิทธิ์</span>
+              <span>•</span>
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(true)}
+                className="hover:text-[#111111] underline decoration-dotted underline-offset-2 transition cursor-pointer tabular-nums"
+              >
+                v{APP_VERSION} (อัปเดตซอฟต์แวร์)
+              </button>
+            </div>
+            <p className="text-[10px] text-[#94A3B8] font-medium leading-relaxed max-w-2xl mx-auto">
+              คำเตือน: การลงทุนมีความเสี่ยง ข้อมูล กราฟ และสัญญาณวิเคราะห์ AI ในแอปนี้เป็นเพียงเครื่องมือประกอบการศึกษาและตัดสินใจเท่านั้น โปรดศึกษาข้อมูลและพิจารณาความเสี่ยงด้วยตนเองก่อนตัดสินใจลงทุนทุกครั้ง
+            </p>
           </footer>
         </main>
       </div>
