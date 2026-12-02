@@ -45,6 +45,9 @@ const manifest = fs.existsSync(manifestPath)
 
 manifest.version = nextVersion;
 manifest.releasedAt = new Date().toISOString();
+manifest.downloadUrl = `https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v${nextVersion}`;
+manifest.winAssetUrl = `https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v${nextVersion}/KairoPro-${nextVersion}-Windows.exe`;
+manifest.macAssetUrl = `https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v${nextVersion}/KairoPro-${nextVersion}-macOS.dmg`;
 if (downloadUrl) manifest.downloadUrl = downloadUrl;
 if (releaseNote) {
   manifest.notesThai = [releaseNote, ...(manifest.notesThai || []).slice(0, 7)];

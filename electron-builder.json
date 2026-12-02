@@ -23,11 +23,7 @@
     "target": [
       {
         "target": "dmg",
-        "arch": ["arm64", "x64"]
-      },
-      {
-        "target": "zip",
-        "arch": ["arm64", "x64"]
+        "arch": ["universal"]
       }
     ]
   },
@@ -36,6 +32,7 @@
     "icon": "build/icon.icns",
     "background": "build/dmg-background.png",
     "iconSize": 100,
+    "artifactName": "KairoPro-${version}-macOS.${ext}",
     "window": {
       "width": 660,
       "height": 400
@@ -79,14 +76,6 @@
     "installerHeader": "build/installerHeader.bmp",
     "license": "build/LICENSE.txt",
     "deleteAppDataOnUninstall": false,
-    "artifactName": "KairoPro-Setup-${version}-Windows-x64.${ext}"
-  },
-  "publish": [
-    {
-      "provider": "github",
-      "owner": "khachonsakkajorn-rgb",
-      "repo": "kairopro-releases",
-      "releaseType": "release"
-    }
-  ]
+    "artifactName": "KairoPro-${version}-Windows.${ext}"
+  }
 }

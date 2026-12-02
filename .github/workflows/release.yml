@@ -11,24 +11,24 @@ permissions:
 
 jobs:
   prepare-release:
-    name: Prepare Single Release & Upload version.json
+    name: Prepare Clean 2-File Release
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Create Release & Attach version.json
+      - name: Create Clean Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
+          VER="${TAG_NAME#v}"
+          NOTES=$(printf '## ดาวน์โหลด KairoPro %s (ติดตั้งง่ายในไฟล์เดียว)\n\n- **Windows (Windows 10/11 64-bit):** กดโหลดไฟล์ **`KairoPro-%s-Windows.exe`** ด้านล่าง แล้วดับเบิลคลิกติดตั้งได้ทันที\n- **macOS (รองรับทั้ง Mac ชิป M1/M2/M3/M4 และ Intel):** กดโหลดไฟล์ **`KairoPro-%s-macOS.dmg`** ด้านล่าง เปิดไฟล์แล้วลากเข้า `Applications` ได้ทันที\n\n© Mr.KAJORN — รองรับระบบอัปเดตอัตโนมัติในแอป (KairoPro Update Center)\n' "$TAG_NAME" "$VER" "$VER")
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release create "$TAG_NAME" public/version.json \
-              --title "KairoPro $TAG_NAME" \
-              --notes "KairoPro Desktop Release $TAG_NAME (Windows .exe & macOS .dmg) — © Mr.KAJORN"
+            gh release create "$TAG_NAME" --title "KairoPro $TAG_NAME" --notes "$NOTES"
           else
-            gh release upload "$TAG_NAME" public/version.json --clobber
+            gh release edit "$TAG_NAME" --title "KairoPro $TAG_NAME" --notes "$NOTES"
           fi
 
   build-windows:
@@ -52,13 +52,21 @@ jobs:
       - name: Build KairoPro web bundle
         run: npm run build
 
-      - name: Build & Publish Windows NSIS Setup (.exe + latest.yml)
+      - name: Build Windows Installer (.exe)
+        run: npx electron-builder --win --config electron-builder.json --publish never
+
+      - name: Upload ONLY .exe to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win --config electron-builder.json --publish always
+          TAG_NAME: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          EXE_FILE=$(ls release/*-Windows.exe | head -n 1)
+          gh release upload "$TAG_NAME" "$EXE_FILE" --clobber
 
   build-macos:
-    name: Build macOS Installer (.dmg + .zip)
+    name: Build macOS Universal Installer (.dmg)
     needs: prepare-release
     if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
     runs-on: macos-latest
@@ -78,7 +86,14 @@ jobs:
       - name: Build KairoPro web bundle
         run: npm run build
 
-      - name: Build & Publish macOS DMG & ZIP (.dmg + latest-mac.yml)
+      - name: Build macOS Universal Installer (.dmg)
+        run: npx electron-builder --mac --config electron-builder.json --publish never
+
+      - name: Upload ONLY .dmg to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --mac --config electron-builder.json --publish always
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          DMG_FILE=$(ls release/*-macOS.dmg | head -n 1)
+          gh release upload "$TAG_NAME" "$DMG_FILE" --clobber

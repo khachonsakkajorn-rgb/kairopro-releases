@@ -1,14 +1,15 @@
 {
   "appName": "KairoPro",
   "version": "1.0.0",
-  "releasedAt": "2026-12-02T07:20:00+07:00",
+  "releasedAt": "2026-12-02T08:35:00+07:00",
   "copyright": "© Mr.KAJORN",
   "downloadUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/latest",
+  "winAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.0/KairoPro-1.0.0-Windows.exe",
+  "macAssetUrl": "https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download/v1.0.0/KairoPro-1.0.0-macOS.dmg",
   "notesThai": [
     "เวอร์ชันเปิดตัว KairoPro แอปเดสก์ท็อปวิเคราะห์ตลาดโลกแบบเรียลไทม์ (Windows .exe & macOS .dmg)",
-    "ข้อมูลตลาดครบทุกสินทรัพย์กว่า 12,500+ รายการ: หุ้นสหรัฐฯ + ADRs (TSM, BABA, ASML ฯลฯ), ETF โลก, หุ้นไทย & DR, ฟอเร็กซ์ 61 คู่เงิน",
-    "ขยายหมวดทองคำ แร่ธาตุ พลังงาน และสินค้าเกษตรโลกครบ 18 รายการ + เพิ่มหมวดคริปโต 24/7 กว่า 250 เหรียญ",
-    "ระบบ AI วิเคราะห์กราฟเชิงปริมาณ (ADX, Fractal Pivots, Volume Profile, Walk-Forward Backtest) + อ่านสลิปบนเครื่อง 100%",
-    "รองรับศูนย์อัปเดตซอฟต์แวร์อัตโนมัติ (KairoPro Update Center) ผ่าน GitHub Releases"
+    "ไฟล์ติดตั้งแบบง่ายเพียง 2 ไฟล์: Windows (.exe) และ macOS Universal (.dmg รองรับทั้ง Apple Silicon และ Intel)",
+    "ข้อมูลตลาดครบทุกสินทรัพย์กว่า 12,690+ รายการ: หุ้นสหรัฐฯ + ADRs, ETF โลก, หุ้นไทย & DR, โภคภัณฑ์ 18 รายการ, คริปโต 24/7 และฟอเร็กซ์ 61 คู่เงิน",
+    "ระบบ AI วิเคราะห์กราฟเชิงปริมาณ + อ่านสลิปบนเครื่อง 100% + ศูนย์อัปเดตซอฟต์แวร์อัตโนมัติในแอป"
   ]
 }

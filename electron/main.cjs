@@ -2,20 +2,20 @@ const { app, BrowserWindow, Menu, ipcMain, shell, session, dialog } = require('e
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const https = require('https');
+const os = require('os');
+const { spawn, execFile } = require('child_process');
 
-let autoUpdater = null;
-try {
-  ({ autoUpdater } = require('electron-updater'));
-} catch {
-  autoUpdater = null;
-}
-
-const DEFAULT_RELEASE_FEED_URL =
-  'https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/latest/download';
+const DEFAULT_MANIFEST_URL =
+  'https://raw.githubusercontent.com/khachonsakkajorn-rgb/kairopro-releases/main/public/version.json';
+const DEFAULT_RELEASE_DOWNLOAD_BASE =
+  'https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download';
 
 let mainWindow = null;
 let staticServer = null;
-let configuredFeedUrl = DEFAULT_RELEASE_FEED_URL;
+let configuredFeedUrl = DEFAULT_MANIFEST_URL;
+let latestManifest = null;
+let downloadedInstallerPath = null;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -34,8 +34,41 @@ const MIME_TYPES = {
   '.wasm': 'application/wasm',
 };
 
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0')
+    .replace(/^v/i, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0')
+    .replace(/^v/i, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
 function getUpdaterConfigPath() {
   return path.join(app.getPath('userData'), 'kairopro-updater.json');
+}
+
+function normalizeManifestUrl(url) {
+  const clean = String(url || '').trim().replace(/\/+$/, '');
+  if (!clean) return DEFAULT_MANIFEST_URL;
+  if (clean.endsWith('.json')) return clean;
+  // Backwards compatibility if user saved GitHub releases/latest/download
+  if (clean.includes('/releases/latest/download') && clean.includes('github.com/')) {
+    const m = clean.match(/github\.com\/([^/]+)\/([^/]+)/i);
+    if (m) {
+      return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/main/public/version.json`;
+    }
+  }
+  return `${clean}/version.json`;
 }
 
 function loadSavedFeedUrl() {
@@ -43,10 +76,10 @@ function loadSavedFeedUrl() {
     const raw = fs.readFileSync(getUpdaterConfigPath(), 'utf8');
     const parsed = JSON.parse(raw);
     if (parsed?.feedUrl && /^https?:\/\//i.test(parsed.feedUrl)) {
-      configuredFeedUrl = String(parsed.feedUrl).trim().replace(/\/+$/, '');
+      configuredFeedUrl = normalizeManifestUrl(parsed.feedUrl);
     }
   } catch {
-    configuredFeedUrl = DEFAULT_RELEASE_FEED_URL;
+    configuredFeedUrl = DEFAULT_MANIFEST_URL;
   }
 }
 
@@ -66,6 +99,223 @@ function sendUpdateStatus(payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('kairo:updateStatus', payload);
   }
+}
+
+function fetchJsonFollowRedirects(targetUrl, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    const client = targetUrl.startsWith('https://') ? https : http;
+    const req = client.get(
+      targetUrl,
+      {
+        headers: {
+          'User-Agent': 'KairoPro-Updater/1.0',
+          'Cache-Control': 'no-cache',
+        },
+        timeout: 15000,
+      },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, targetUrl).toString();
+          resolve(fetchJsonFollowRedirects(nextUrl, redirectsLeft - 1));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Request timeout'));
+    });
+  });
+}
+
+function downloadFileWithProgress(targetUrl, destPath, onProgress, redirectsLeft = 6) {
+  return new Promise((resolve, reject) => {
+    const client = targetUrl.startsWith('https://') ? https : http;
+    const req = client.get(
+      targetUrl,
+      {
+        headers: { 'User-Agent': 'KairoPro-Updater/1.0' },
+        timeout: 60000,
+      },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, targetUrl).toString();
+          resolve(downloadFileWithProgress(nextUrl, destPath, onProgress, redirectsLeft - 1));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`Download failed (HTTP ${res.statusCode})`));
+          return;
+        }
+
+        const total = parseInt(res.headers['content-length'] || '0', 10) || 0;
+        let transferred = 0;
+        let lastTick = Date.now();
+        let lastBytes = 0;
+        const out = fs.createWriteStream(destPath);
+
+        res.on('data', (chunk) => {
+          transferred += chunk.length;
+          const now = Date.now();
+          if (now - lastTick >= 220 || (total > 0 && transferred >= total)) {
+            const elapsedSec = Math.max(0.1, (now - lastTick) / 1000);
+            const bps = Math.round((transferred - lastBytes) / elapsedSec);
+            const percent = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
+            onProgress({ percent, transferred, total, bytesPerSecond: bps });
+            lastTick = now;
+            lastBytes = transferred;
+          }
+        });
+
+        res.pipe(out);
+        out.on('finish', () => {
+          out.close(() => resolve(destPath));
+        });
+        out.on('error', (err) => {
+          try {
+            fs.unlinkSync(destPath);
+          } catch {
+            // ignore
+          }
+          reject(err);
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Download timeout'));
+    });
+  });
+}
+
+function resolvePlatformAssetUrl(manifest) {
+  const ver = String(manifest?.version || app.getVersion()).replace(/^v/i, '');
+  if (process.platform === 'win32') {
+    if (manifest?.winAssetUrl) return manifest.winAssetUrl;
+    return `${DEFAULT_RELEASE_DOWNLOAD_BASE}/v${ver}/KairoPro-${ver}-Windows.exe`;
+  }
+  if (process.platform === 'darwin') {
+    if (manifest?.macAssetUrl) return manifest.macAssetUrl;
+    return `${DEFAULT_RELEASE_DOWNLOAD_BASE}/v${ver}/KairoPro-${ver}-macOS.dmg`;
+  }
+  return manifest?.downloadUrl || `${DEFAULT_RELEASE_DOWNLOAD_BASE}/v${ver}`;
+}
+
+async function performCheckForUpdates(customFeedUrl) {
+  sendUpdateStatus({ state: 'checking', message: 'กำลังตรวจสอบเวอร์ชันล่าสุด...' });
+  const target = normalizeManifestUrl(customFeedUrl || configuredFeedUrl);
+  const sep = target.includes('?') ? '&' : '?';
+  const manifest = await fetchJsonFollowRedirects(`${target}${sep}t=${Date.now()}`);
+  latestManifest = manifest;
+
+  const remoteVer = String(manifest?.version || '').replace(/^v/i, '');
+  const currentVer = app.getVersion();
+  const notes = Array.isArray(manifest?.notesThai) ? manifest.notesThai : [];
+
+  if (remoteVer && compareSemver(remoteVer, currentVer) > 0) {
+    sendUpdateStatus({
+      state: 'available',
+      version: remoteVer,
+      releaseNotes: notes,
+      message: `พบ KairoPro เวอร์ชันใหม่ v${remoteVer} พร้อมอัปเดตแล้ว`,
+    });
+  } else {
+    sendUpdateStatus({
+      state: 'not-available',
+      version: currentVer,
+      releaseNotes: notes,
+      message: `คุณกำลังใช้งาน KairoPro เวอร์ชันล่าสุด (v${currentVer}) แล้ว`,
+    });
+  }
+}
+
+async function performDownloadUpdate() {
+  if (!latestManifest?.version) {
+    await performCheckForUpdates();
+  }
+  const ver = String(latestManifest?.version || app.getVersion()).replace(/^v/i, '');
+  const assetUrl = resolvePlatformAssetUrl(latestManifest);
+  const ext = process.platform === 'win32' ? 'Windows.exe' : 'macOS.dmg';
+  const destPath = path.join(os.tmpdir(), `KairoPro-${ver}-${ext}`);
+
+  sendUpdateStatus({
+    state: 'downloading',
+    version: ver,
+    percent: 0,
+    message: `กำลังดาวน์โหลด KairoPro v${ver}...`,
+  });
+
+  await downloadFileWithProgress(assetUrl, destPath, (prog) => {
+    sendUpdateStatus({
+      state: 'downloading',
+      version: ver,
+      percent: prog.percent,
+      transferred: prog.transferred,
+      total: prog.total,
+      bytesPerSecond: prog.bytesPerSecond,
+      message: `กำลังดาวน์โหลดอัปเดต v${ver} (${prog.percent}%)`,
+    });
+  });
+
+  downloadedInstallerPath = destPath;
+  sendUpdateStatus({
+    state: 'downloaded',
+    version: ver,
+    percent: 100,
+    message: `ดาวน์โหลด KairoPro v${ver} เสร็จสิ้น พร้อมติดตั้งและรีสตาร์ต`,
+  });
+}
+
+function installMacDmgAndRelaunch(dmgPath) {
+  const mountPoint = path.join(os.tmpdir(), `kairopro-mount-${Date.now()}`);
+  fs.mkdirSync(mountPoint, { recursive: true });
+
+  execFile('hdiutil', ['attach', dmgPath, '-nobrowse', '-readonly', '-mountpoint', mountPoint], (err) => {
+    if (err) {
+      shell.openPath(dmgPath);
+      return;
+    }
+    const sourceApp = path.join(mountPoint, 'KairoPro.app');
+    const targetApp = '/Applications/KairoPro.app';
+
+    if (!fs.existsSync(sourceApp)) {
+      execFile('hdiutil', ['detach', mountPoint, '-quiet'], () => {});
+      shell.openPath(dmgPath);
+      return;
+    }
+
+    execFile('ditto', [sourceApp, targetApp], (copyErr) => {
+      execFile('hdiutil', ['detach', mountPoint, '-quiet'], () => {});
+      if (copyErr) {
+        // Fallback if /Applications requires elevation: open DMG cleanly for drag-replace
+        shell.openPath(dmgPath);
+        return;
+      }
+      const relaunchExec = path.join(targetApp, 'Contents', 'MacOS', 'KairoPro');
+      app.relaunch({ execPath: relaunchExec });
+      app.exit(0);
+    });
+  });
 }
 
 /**
@@ -127,6 +377,7 @@ function configureMarketCorsBypass() {
     'github.com',
     'objects.githubusercontent.com',
     'raw.githubusercontent.com',
+    'release-assets.githubusercontent.com',
   ];
 
   session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -166,73 +417,6 @@ function configureMarketCorsBypass() {
   });
 }
 
-function setupAutoUpdater() {
-  if (!autoUpdater) return;
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
-
-  if (configuredFeedUrl && configuredFeedUrl !== DEFAULT_RELEASE_FEED_URL) {
-    try {
-      autoUpdater.setFeedURL({ provider: 'generic', url: configuredFeedUrl });
-    } catch {
-      // ignore invalid custom URL
-    }
-  }
-
-  autoUpdater.on('checking-for-update', () => {
-    sendUpdateStatus({ state: 'checking', message: 'กำลังตรวจสอบเวอร์ชันล่าสุด...' });
-  });
-
-  autoUpdater.on('update-available', (info) => {
-    const notes = Array.isArray(info?.releaseNotes)
-      ? info.releaseNotes.map((n) => String(n?.note || n))
-      : typeof info?.releaseNotes === 'string'
-      ? info.releaseNotes.split('\n').filter(Boolean)
-      : [];
-    sendUpdateStatus({
-      state: 'available',
-      version: info?.version,
-      releaseNotes: notes,
-      message: `พบ KairoPro เวอร์ชันใหม่ v${info?.version}`,
-    });
-  });
-
-  autoUpdater.on('update-not-available', (info) => {
-    sendUpdateStatus({
-      state: 'not-available',
-      version: info?.version || app.getVersion(),
-      message: 'คุณกำลังใช้งาน KairoPro เวอร์ชันล่าสุดแล้ว',
-    });
-  });
-
-  autoUpdater.on('download-progress', (progress) => {
-    sendUpdateStatus({
-      state: 'downloading',
-      percent: Math.round(progress.percent || 0),
-      bytesPerSecond: progress.bytesPerSecond,
-      transferred: progress.transferred,
-      total: progress.total,
-      message: `กำลังดาวน์โหลดอัปเดต ${Math.round(progress.percent || 0)}%`,
-    });
-  });
-
-  autoUpdater.on('update-downloaded', (info) => {
-    sendUpdateStatus({
-      state: 'downloaded',
-      version: info?.version,
-      percent: 100,
-      message: `ดาวน์โหลด v${info?.version} เสร็จสิ้น พร้อมติดตั้งและรีสตาร์ต`,
-    });
-  });
-
-  autoUpdater.on('error', (err) => {
-    sendUpdateStatus({
-      state: 'error',
-      message: err?.message || 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์อัปเดตได้',
-    });
-  });
-}
-
 function buildNativeMenu() {
   const isMac = process.platform === 'darwin';
   const template = [
@@ -256,9 +440,7 @@ function buildNativeMenu() {
               {
                 label: 'ตรวจสอบอัปเดตซอฟต์แวร์...',
                 click: () => {
-                  if (autoUpdater && app.isPackaged) {
-                    autoUpdater.checkForUpdates().catch(() => {});
-                  }
+                  performCheckForUpdates().catch(() => {});
                 },
               },
               { type: 'separator' },
@@ -353,41 +535,18 @@ ipcMain.handle('kairo:getVersion', () => ({
 }));
 
 ipcMain.handle('kairo:setFeedUrl', (_event, url) => {
-  const clean = String(url || '').trim().replace(/\/+$/, '');
-  configuredFeedUrl = clean || DEFAULT_RELEASE_FEED_URL;
+  configuredFeedUrl = normalizeManifestUrl(url);
   saveFeedUrl(configuredFeedUrl);
-  if (autoUpdater && configuredFeedUrl) {
-    try {
-      autoUpdater.setFeedURL({ provider: 'generic', url: configuredFeedUrl });
-      return { ok: true, message: 'บันทึกช่องทางอัปเดตเรียบร้อยแล้ว' };
-    } catch (err) {
-      return { ok: false, message: err?.message || 'URL ไม่ถูกต้อง' };
-    }
-  }
-  return { ok: true };
+  return { ok: true, message: 'บันทึกช่องทางอัปเดตเรียบร้อยแล้ว' };
 });
 
 ipcMain.handle('kairo:checkUpdate', async (_event, customFeedUrl) => {
-  if (!autoUpdater) {
-    return { ok: false, message: 'ยังไม่ได้ติดตั้ง electron-updater ในชุดบิลด์นี้' };
-  }
-  if (!app.isPackaged) {
-    sendUpdateStatus({
-      state: 'not-available',
-      version: app.getVersion(),
-      message:
-        'โหมดพัฒนา (Dev) — ระบบ Auto-Update จะทำงานเต็มรูปแบบเมื่อเปิดใช้งานผ่านตัวติดตั้ง .dmg / .exe',
-    });
-    return { ok: true, message: 'dev-mode' };
-  }
   try {
-    const target = String(customFeedUrl || configuredFeedUrl || '').trim().replace(/\/+$/, '');
-    if (target) {
-      configuredFeedUrl = target;
-      saveFeedUrl(target);
-      autoUpdater.setFeedURL({ provider: 'generic', url: target });
+    if (customFeedUrl) {
+      configuredFeedUrl = normalizeManifestUrl(customFeedUrl);
+      saveFeedUrl(configuredFeedUrl);
     }
-    await autoUpdater.checkForUpdates();
+    await performCheckForUpdates(configuredFeedUrl);
     return { ok: true };
   } catch (err) {
     const msg = err?.message || 'ตรวจสอบอัปเดตไม่สำเร็จ';
@@ -397,20 +556,31 @@ ipcMain.handle('kairo:checkUpdate', async (_event, customFeedUrl) => {
 });
 
 ipcMain.handle('kairo:downloadUpdate', async () => {
-  if (!autoUpdater || !app.isPackaged) {
-    return { ok: false, message: 'พร้อมใช้งานในเวอร์ชันติดตั้ง (.dmg / .exe)' };
-  }
   try {
-    await autoUpdater.downloadUpdate();
+    await performDownloadUpdate();
     return { ok: true };
   } catch (err) {
-    return { ok: false, message: err?.message || 'ดาวน์โหลดไม่สำเร็จ' };
+    const msg = err?.message || 'ดาวน์โหลดอัปเดตไม่สำเร็จ';
+    sendUpdateStatus({ state: 'error', message: msg });
+    return { ok: false, message: msg };
   }
 });
 
 ipcMain.handle('kairo:installUpdate', () => {
-  if (autoUpdater && app.isPackaged) {
-    autoUpdater.quitAndInstall(false, true);
+  if (!downloadedInstallerPath || !fs.existsSync(downloadedInstallerPath)) return;
+  if (process.platform === 'win32') {
+    const child = spawn(downloadedInstallerPath, [], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    app.quit();
+    return;
+  }
+  if (process.platform === 'darwin') {
+    installMacDmgAndRelaunch(downloadedInstallerPath);
+  } else {
+    shell.openPath(downloadedInstallerPath);
   }
 });
 
@@ -425,13 +595,12 @@ app.whenReady().then(async () => {
   loadSavedFeedUrl();
   buildNativeMenu();
   configureMarketCorsBypass();
-  setupAutoUpdater();
   await createWindow();
 
-  // Quietly check for updates 6 seconds after packaged desktop launch
-  if (app.isPackaged && autoUpdater) {
+  // Quietly check for updates 6 seconds after launch
+  if (app.isPackaged) {
     setTimeout(() => {
-      autoUpdater.checkForUpdates().catch(() => {});
+      performCheckForUpdates().catch(() => {});
     }, 6000);
   }
 
