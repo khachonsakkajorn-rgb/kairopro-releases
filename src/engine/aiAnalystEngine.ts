@@ -938,13 +938,13 @@ export function runOnDeviceAIAnalyst(payload: {
   const rPx = (v: number) => Number(v.toFixed(pxDec));
   const minFloor = pxDec >= 4 ? 0.0001 : 0.01;
 
-  // Anchor primary structural support & resistance from verified Fractal Pivots + POC + Signal
-  const nearestSwingSup = struct.swingSupports[0] ?? safeNum(sig?.support1, low20) ?? low20;
+  // Anchor primary structural support & resistance STRICTLY from real OHLC Fractal Pivots + Volume Profile
+  const nearestSwingSup = struct.swingSupports[0] ?? low20;
   const deeperSwingSup = struct.swingSupports[1] ?? Math.min(nearestSwingSup - safeAtr * 1.2, low20);
-  const nearestSwingRes = struct.swingResistances[0] ?? safeNum(sig?.resistance1, high20) ?? high20;
+  const nearestSwingRes = struct.swingResistances[0] ?? high20;
   const higherSwingRes = struct.swingResistances[1] ?? Math.max(nearestSwingRes + safeAtr * 1.8, high20);
 
-  // Demand zone anchor (prefer EMA20 / POC / Swing Support below current price)
+  // Demand zone anchor (prefer real Swing Support / EMA20 / Volume POC / VAL below current price)
   const demandCandidates = [nearestSwingSup, e20, struct.poc, struct.val].filter(
     (v): v is number => v !== null && v > price * 0.84 && v <= price * 1.005
   );
@@ -952,7 +952,10 @@ export function runOnDeviceAIAnalyst(payload: {
     ? Math.max(...demandCandidates)
     : price - safeAtr * 0.7;
 
-  // Enforce strict Positive-Expectancy Gate helper for every timeframe plan
+  // Single-Source-of-Truth Trade Plan Builder:
+  // 1) Computes final structure-grounded prices FIRST (no fake R:R inflation overriding real resistance!)
+  // 2) Applies honest Quality Gate
+  // 3) Formats plain-Thai action-aware steps AFTER final prices & action are locked -> 100% consistent everywhere!
   const buildInstitutionalPlan = (
     horizon: TradeHorizon,
     labelThai: string,
@@ -966,41 +969,80 @@ export function runOnDeviceAIAnalyst(payload: {
     rawTp2: number,
     rawSl: number,
     estimatedDurationThai: string,
-    durationBasisThai: string,
     reasoningThai: string,
-    planStepsThai: string[]
+    buildCopy: (fin: {
+      finalAction: SignalAction;
+      eLo: number;
+      eHi: number;
+      tp1: number;
+      tp2: number;
+      sl: number;
+      rr: number;
+      slPips: number;
+      tp1Pips: number;
+    }) => { durationBasisThai: string; planStepsThai: string[] }
   ): TimeframeTradePlan => {
     const eLo = rPx(Math.max(minFloor, Math.min(hEntryLo, hEntryHi)));
     const eHi = rPx(Math.max(eLo + minFloor, Math.max(hEntryLo, hEntryHi)));
-    const refEntry = rawAction === 'ENTRY' ? price : (eLo + eHi) / 2;
 
     // Anti-stop-hunt SL strictly below entry zone with structural & ATR clearance
     const slV = rPx(Math.max(minFloor, Math.min(rawSl, eLo - safeAtr * 0.55)));
-    const risk = Math.max(minFloor, refEntry - slV);
+    const midEntry = (eLo + eHi) / 2;
+    const initRef = rawAction === 'ENTRY' ? price : midEntry;
 
-    // Guarantee TP1 is structurally meaningful and achieves at least 1.85x R:R from entry
-    const minTargetForPositiveEv = refEntry + risk * 1.85;
-    const tp1V = rPx(Math.max(rawTp1, minTargetForPositiveEv));
-    const tp2V = rPx(Math.max(rawTp2, tp1V + risk * 1.15));
-    const hRr = Number((Math.max(minFloor, tp1V - refEntry) / risk).toFixed(2));
+    // Ground TP1 & TP2 strictly on real chart resistance (no artificial 1.85x inflation!)
+    const tp1V = rPx(Math.max(rawTp1, initRef + safeAtr * 0.75));
+    const tp2V = rPx(Math.max(rawTp2, tp1V + safeAtr * 1.1));
 
-    // Strict Quality Gate: Downgrade reckless ENTRY if overextended, strong downtrend without divergence, or poor R:R
+    const initRisk = Math.max(minFloor, initRef - slV);
+    const initRr = Number((Math.max(minFloor, tp1V - initRef) / initRisk).toFixed(2));
+
+    // Honest Quality Gate: Downgrade reckless ENTRY if strong downtrend, overextended, or real R:R < 1.5
     let finalAction: SignalAction = rawAction;
     if (finalAction === 'ENTRY') {
       const blockedByDowntrend = isStrongDowntrend && rsiDiv !== 'BULLISH' && horizon !== 'LONG';
       const blockedByOverext = extFromEma20Atr > 2.15 || rsi14 >= 69;
-      const blockedByRr = hRr < 1.75;
+      const blockedByRr = initRr < 1.5;
       if (blockedByDowntrend || blockedByOverext || blockedByRr) {
         finalAction = 'WAIT';
       }
     }
+
+    // Recompute final R:R consistently using the FINAL action's true reference entry
+    const finalRef = finalAction === 'ENTRY' ? price : midEntry;
+    const finalRisk = Math.max(minFloor, finalRef - slV);
+    const hRr = Number((Math.max(minFloor, tp1V - finalRef) / finalRisk).toFixed(2));
+
+    const slPips = isForex
+      ? Math.max(8, Math.round(Math.abs(finalRef - slV) / Math.max(pipSize, 1e-6)))
+      : 0;
+    const tp1Pips = isForex
+      ? Math.max(12, Math.round(Math.abs(tp1V - finalRef) / Math.max(pipSize, 1e-6)))
+      : 0;
 
     const actionLabelThai =
       finalAction === 'ENTRY'
         ? 'เข้าซื้อสะสมได้'
         : finalAction === 'WAIT'
         ? 'รอจังหวะย่อรับ'
-        : 'แบ่งขาย / ชะลอ';
+        : 'ชะลอ / ระวังแรงขาย';
+
+    const { durationBasisThai, planStepsThai } = buildCopy({
+      finalAction,
+      eLo,
+      eHi,
+      tp1: tp1V,
+      tp2: tp2V,
+      sl: slV,
+      rr: hRr,
+      slPips,
+      tp1Pips,
+    });
+
+    const invalidationThai =
+      finalAction === 'EXIT'
+        ? `แนวโน้มจะเริ่มฟื้นตัวก็ต่อเมื่อกลับมายืนเหนือ ${fp(tp1V)} ได้ชัดเจน (ระวังหลุดแนวรับ ${fp(slV)})`
+        : `ยกเลิกแผนทันทีหากแท่งปิดหลุดแนวตัดขาดทุน ${fp(slV)}`;
 
     return {
       horizon,
@@ -1018,16 +1060,18 @@ export function runOnDeviceAIAnalyst(payload: {
       riskReward: hRr,
       estimatedDurationThai,
       durationBasisThai,
-      invalidationThai: `ยกเลิกแผนทันทีหากแท่งปิดหลุด ${fp(slV)}`,
+      invalidationThai,
       reasoningThai,
       planStepsThai,
     };
   };
 
+  const atrPips = isForex ? Math.round(atr14 / Math.max(pipSize, 1e-6)) : 0;
+
   // 1) SHORT-TERM PLAN (1D – 1M)
   const shortScore = clamp(Math.round(momScore * 0.52 + techScore * 0.48) + edgeDelta, 18, 95);
   const shortRawAction: SignalAction =
-    rsi14 >= 71 || (isStrongDowntrend && rsi14 > 42)
+    rsi14 >= 71 || (isStrongDowntrend && rsi14 > 42) || shortScore < 42
       ? 'EXIT'
       : shortScore >= 64 && (price >= e20 * 0.985 || rsiDiv === 'BULLISH')
       ? 'ENTRY'
@@ -1049,21 +1093,17 @@ export function runOnDeviceAIAnalyst(payload: {
   const shortEHi =
     shortRawAction === 'ENTRY'
       ? price * (isForex ? 1.001 : 1.003)
-      : Math.min(price * 0.996, Math.max(shortELo + safeAtr * 0.45, e20));
+      : Math.min(price * 0.996, Math.max(shortELo + safeAtr * 0.45, Math.min(e20, price * 0.996)));
   const shortSl = Math.min(shortELo, nearestSwingSup) - safeAtr * 0.75;
-  const shortTp1 = Math.max(nearestSwingRes, price + safeAtr * 1.9);
-  const shortTp2 = Math.max(higherSwingRes, shortTp1 + safeAtr * 1.5);
+  const shortTp1 = Math.max(nearestSwingRes, price + safeAtr * 1.4);
+  const shortTp2 = Math.max(higherSwingRes, shortTp1 + safeAtr * 1.4);
   const sDist = Math.max(safeAtr, shortTp1 - (shortELo + shortEHi) / 2);
   const sDaysLo = clamp(Math.round(sDist / Math.max(safeAtr * 0.65, 1e-9)), 2, 7);
   const sDaysHi = clamp(Math.round(sDist / Math.max(safeAtr * 0.28, 1e-9)), sDaysLo + 2, 14);
 
-  const atrPips = isForex ? Math.round(atr14 / Math.max(pipSize, 1e-6)) : 0;
-  const sSlPips = isForex ? Math.max(8, Math.round(Math.abs(((shortELo + shortEHi) / 2) - shortSl) / Math.max(pipSize, 1e-6))) : 0;
-  const sTp1Pips = isForex ? Math.max(15, Math.round(Math.abs(shortTp1 - ((shortELo + shortEHi) / 2)) / Math.max(pipSize, 1e-6))) : 0;
-
   const shortPlan = buildInstitutionalPlan(
     'SHORT',
-    isForex ? 'Intraday / Scalping (M15–H1)' : 'ระยะสั้น (Day / Short Swing)',
+    isForex ? 'ระยะสั้น (M15–H1)' : 'ระยะสั้น (Day / Swing)',
     '1D – 1M',
     shortScore,
     shortRawAction,
@@ -1073,30 +1113,39 @@ export function runOnDeviceAIAnalyst(payload: {
     shortTp1,
     shortTp2,
     shortSl,
-    isForex ? `ประมาณ ${sDaysLo}–${sDaysHi} วัน (${fxClock?.activeZonesLabelThai || 'Session 24/5'})` : `ประมาณ ${sDaysLo}–${sDaysHi} วันทำการ`,
+    isForex ? `ประมาณ ${sDaysLo}–${sDaysHi} วัน` : `ประมาณ ${sDaysLo}–${sDaysHi} วันทำการ`,
     isForex
-      ? `คำนวณจาก Forex ATR (${atrPips} pips/วัน) • ระยะ SL ~${sSlPips} pips / TP1 ~${sTp1Pips} pips`
-      : `อิงแนวรับ-แนวต้าน Swing จริงและอัตราการวิ่ง ATR (${fp(safeAtr)}/วัน)`,
-    isForex
-      ? `ระบบเฉพาะ Forex Intraday: โครงสร้าง EMA20 (${fp(e20)}), ADX ${Math.round(adxData.adx)}, StochRSI ${Math.round(stochRsi)} (${fxClock?.activeZonesLabelThai || '24/5'})`
-      : `วิเคราะห์โครงสร้างระยะสั้นจาก EMA20 (${fp(e20)}), ADX ${Math.round(adxData.adx)} และ StochRSI ${Math.round(stochRsi)}`,
-    isForex
-      ? [
-          `ซอยแบ่งเข้า 2 ไม้ในโซนแนวรับ ${fp(shortELo)} – ${fp(shortEHi)} (แนะนำเทรดช่วงสภาพคล่องสูง ลอนดอน–นิวยอร์ก)`,
-          `ตั้ง SL คุมความเสี่ยง ~${sSlPips} pips ที่ ${fp(shortSl)} (ไม่เกิน 1–2% ของพอร์ต)`,
-          `แบ่งปิด 50% ที่ TP1 ${fp(shortTp1)} (+${sTp1Pips} pips) แล้วเลื่อน SL มาหน้าทุน (Breakeven) เพื่อรันต่อ ${fp(shortTp2)}`,
-        ]
-      : [
-          `ตั้งรับเข้าซื้อแบบแบ่งไม้ในโซนแนวรับโครงสร้าง ${fp(shortELo)} – ${fp(shortEHi)}`,
-          `แบ่งล็อกกำไร 50–60% ที่แนวต้าน ${fp(shortTp1)} แล้วเลื่อน SL มาที่ทุน (Breakeven) เพื่อลุ้น ${fp(shortTp2)}`,
-          `คุมความเสี่ยงเคร่งครัด ตัดขาดทุนทันทีหากแท่งปิดหลุดแนวรับโครงสร้าง ${fp(shortSl)}`,
-        ]
+      ? `อิงโครงสร้างระยะสั้น EMA20 (${fp(e20)}) และความผันผวน ~${atrPips} pips/วัน`
+      : `วิเคราะห์ระยะสั้นจากแนวรับ-แนวต้านจริง, EMA20 (${fp(e20)}) และโมเมนตัมล่าสุด`,
+    ({ finalAction, eLo, eHi, tp1, tp2, sl, slPips, tp1Pips }) => ({
+      durationBasisThai: isForex
+        ? `Forex ATR ~${atrPips} pips/วัน • ระยะ SL ~${slPips} pips / เป้า ~${tp1Pips} pips`
+        : `อิงแนวรับ-แนวต้าน Swing จริง และอัตราแกว่งตัวเฉลี่ย ${fp(safeAtr)}/วัน`,
+      planStepsThai:
+        finalAction === 'EXIT'
+          ? [
+              `แนวโน้มระยะสั้นยังอ่อนแรง หลีกเลี่ยงการรีบเข้าซื้อสวนเทรนด์`,
+              `หากมีสถานะอยู่ จับตาแนวรับสำคัญ ${fp(sl)} หากหลุดควรลดความเสี่ยงทันที`,
+              `กรณีราคาดีดรีบาวด์เข้าใกล้แนวต้าน ${fp(tp1)} พิจารณาแบ่งขายทำกำไร/ลดพอร์ต`,
+            ]
+          : finalAction === 'WAIT'
+          ? [
+              `ยังไม่ควรไล่ราคา รอราคาถอยลงมาทดสอบโซนรับ ${fp(eLo)} – ${fp(eHi)} ก่อนค่อยเข้า`,
+              `เมื่อเข้าในโซนได้แล้ว วางเป้าแบ่งทำกำไรที่ ${fp(tp1)} (เป้าถัดไป ${fp(tp2)})`,
+              `คุมความเสี่ยงเคร่งครัด ตัดขาดทุนทันทีหากหลุด ${fp(sl)}${isForex ? ` (~${slPips} pips)` : ''}`,
+            ]
+          : [
+              `ทยอยแบ่งเข้าซื้อในโซนได้เปรียบ ${fp(eLo)} – ${fp(eHi)}`,
+              `แบ่งล็อกกำไร 50% ที่เป้าแรก ${fp(tp1)}${isForex ? ` (+${tp1Pips} pips)` : ''} แล้วเลื่อน SL มาที่ทุนเพื่อลุ้น ${fp(tp2)}`,
+              `ตั้งตัดขาดทุนอย่างมีวินัยที่ ${fp(sl)}${isForex ? ` (~${slPips} pips)` : ''}`,
+            ],
+    })
   );
 
-  // 2) MEDIUM-TERM PLAN (3M – 1Y)
+  // 2) MEDIUM-TERM PLAN (3M – 1Y) — 100% pure OHLC structural anchors (zero stale scanner `sig` mix!)
   const medScore = conviction;
   const medRawAction: SignalAction =
-    rsi14 >= 72 || (price < e50 && price < s200 && medScore < 43)
+    rsi14 >= 72 || (price < e50 && price < s200 && medScore < 43) || medScore < 40
       ? 'EXIT'
       : medScore >= 64
       ? 'ENTRY'
@@ -1106,25 +1155,23 @@ export function runOnDeviceAIAnalyst(payload: {
       ? `ขาขึ้นชัดเจน (ADX ${Math.round(adxData.adx)})`
       : price >= s200
       ? 'ย่อพักตัวในกรอบขาขึ้นใหญ่'
-      : 'แกว่งตัวใต้เส้นหลัก / รอสร้างฐาน';
+      : 'อ่อนแรงใต้เส้นค่าเฉลี่ยหลัก';
 
-  const medELo = Math.min(bestDemand, safeNum(sig?.idealEntryLow, bestDemand) ?? bestDemand);
+  const medELo = bestDemand;
   const medEHi =
     medRawAction === 'ENTRY'
       ? Math.max(medELo + safeAtr * 0.4, price * (isForex ? 1.001 : 1.004))
-      : Math.min(price * 0.995, Math.max(medELo + safeAtr * 0.65, e20));
-  const medSl = Math.min(medELo, deeperSwingSup) - safeAtr * 0.95;
-  const medTp1 = Math.max(nearestSwingRes, safeNum(sig?.takeProfit1, price + safeAtr * 3.0) ?? price + safeAtr * 3.0);
-  const medTp2 = Math.max(higherSwingRes, medTp1 + safeAtr * 2.5);
+      : Math.min(price * 0.995, Math.max(medELo + safeAtr * 0.65, Math.min(e20, price * 0.995)));
+  const medSl = Math.min(medELo, deeperSwingSup) - safeAtr * 0.9;
+  const medTp1 = Math.max(nearestSwingRes, price + safeAtr * 2.2);
+  const medTp2 = Math.max(higherSwingRes, medTp1 + safeAtr * 2.0);
   const mDist = Math.max(safeAtr * 2.0, medTp1 - (medELo + medEHi) / 2);
   const mWeeksLo = clamp(Math.round(mDist / Math.max(safeAtr * 0.4, 1e-9) / 5), 2, 6);
   const mWeeksHi = clamp(Math.round(mDist / Math.max(safeAtr * 0.18, 1e-9) / 5), mWeeksLo + 2, 14);
-  const mSlPips = isForex ? Math.max(15, Math.round(Math.abs(((medELo + medEHi) / 2) - medSl) / Math.max(pipSize, 1e-6))) : 0;
-  const mTp1Pips = isForex ? Math.max(30, Math.round(Math.abs(medTp1 - ((medELo + medEHi) / 2)) / Math.max(pipSize, 1e-6))) : 0;
 
   const medPlan = buildInstitutionalPlan(
     'MEDIUM',
-    isForex ? 'Swing Forex (H4 – D1)' : 'ระยะกลาง (Swing / Position)',
+    isForex ? 'ระยะกลาง (H4 – D1)' : 'ระยะกลาง (Swing / Position)',
     '3M – 1Y',
     medScore,
     medRawAction,
@@ -1136,22 +1183,31 @@ export function runOnDeviceAIAnalyst(payload: {
     medSl,
     `ประมาณ ${mWeeksLo}–${mWeeksHi} สัปดาห์`,
     isForex
-      ? `Swing Forex ระยะ SL ~${mSlPips} pips • เป้า TP1 +${mTp1Pips} pips • ${fxCarry?.noteThai || ''}`
-      : `ประเมินจาก Swing Resistance + Volume POC และความผันผวน ~${annVol.toFixed(0)}%/ปี`,
-    isForex
-      ? `AI เฉพาะ Forex ผสาน ${fxCarry?.noteThai || ''} ร่วมกับโครงสร้าง EMA50 (${fp(e50)}) / SMA200 (${fp(s200)})`
-      : `ยึดแนวรับโครงสร้าง + EMA50 (${fp(e50)}) / SMA200 (${fp(s200)}) ผสานกระแสเงินทุน CMF และสัญญาณข่าวจริง`,
-    isForex
-      ? [
-          `คำนวณขนาด Lot จากหน้า "คำนวณ Lot & Leverage" โดยเผื่อ Stop-Loss ระยะ ${mSlPips} pips ที่ ${fp(medSl)}`,
-          `ตั้ง Pending Limit / แบ่งออก 2 ไม้ในโซน Demand ${fp(medELo)} – ${fp(medEHi)} (หลีกเลี่ยงช่วงประกาศ CPI/NFP 30 นาที)`,
-          `ล็อกกำไรครึ่งไม้แรกที่ ${fp(medTp1)} (+${mTp1Pips} pips) แล้ว Trailing SL ตามแนวโน้มสู่ ${fp(medTp2)}`,
-        ]
-      : [
-          `ทยอยเข้าสะสม 2 ไม้ในโซนได้เปรียบ ${fp(medELo)} – ${fp(medEHi)} (หลีกเลี่ยงการไล่ราคา)`,
-          `ล็อกกำไรครึ่งหนึ่งที่เป้า ${fp(medTp1)} และปล่อยรันตามเทรนด์สู่ ${fp(medTp2)}`,
-          `ตั้งจุดคัตลอสเชิงโครงสร้างที่ ${fp(medSl)} หากหลุดฐาน Swing Low เพื่อปกป้องเงินต้น`,
-        ]
+      ? `ผสานทิศทางดอกเบี้ย Carry กับโครงสร้าง EMA50 (${fp(e50)}) และ SMA200 (${fp(s200)})`
+      : `วิเคราะห์จากฐานแนวรับ-แนวต้านจริง, EMA50 (${fp(e50)}) / SMA200 (${fp(s200)}) และกระแสเงินทุน`,
+    ({ finalAction, eLo, eHi, tp1, tp2, sl, slPips, tp1Pips }) => ({
+      durationBasisThai: isForex
+        ? `Swing Forex ระยะ SL ~${slPips} pips • เป้า +${tp1Pips} pips`
+        : `ประเมินจากแนวรับ-แนวต้านจริง และความผันผวน ~${annVol.toFixed(0)}%/ปี`,
+      planStepsThai:
+        finalAction === 'EXIT'
+          ? [
+              `โครงสร้างระยะกลางยังอยู่ใต้แรงขาย — ชะลอการเข้าซื้อใหม่และรอดูการสร้างฐานเหนือแนวรับ ${fp(eLo)}`,
+              `หากถืออยู่แล้ว คุมความเสี่ยงเคร่งครัดหากราคาปิดหลุด ${fp(sl)}`,
+              `หากมีการดีดตัวกลับใกล้แนวต้าน ${fp(tp1)} ใช้เป็นจังหวะปรับลดสัดส่วนเพื่อความปลอดภัย`,
+            ]
+          : finalAction === 'WAIT'
+          ? [
+              `รอราคาพักตัวลงมาในโซนได้เปรียบ ${fp(eLo)} – ${fp(eHi)} แล้วค่อยทยอยแบ่งซื้อ 2 ไม้`,
+              `วางเป้าทำกำไรแรกที่แนวต้าน ${fp(tp1)} (เป้าถัดไป ${fp(tp2)})`,
+              `ตั้งจุดตัดขาดทุนที่ ${fp(sl)}${isForex ? ` (~${slPips} pips)` : ''} เพื่อปกป้องเงินต้น`,
+            ]
+          : [
+              `ทยอยเข้าสะสม 2 ไม้ในโซนได้เปรียบ ${fp(eLo)} – ${fp(eHi)}`,
+              `แบ่งล็อกกำไรครึ่งหนึ่งที่เป้า ${fp(tp1)}${isForex ? ` (+${tp1Pips} pips)` : ''} และปล่อยรันสู่ ${fp(tp2)}`,
+              `ตั้งตัดขาดทุนที่ ${fp(sl)} หากหลุดฐาน Swing Low`,
+            ],
+    })
   );
 
   // 3) LONG-TERM PLAN (3Y – MAX)
@@ -1166,13 +1222,13 @@ export function runOnDeviceAIAnalyst(payload: {
     price >= s200 ? 'แนวโน้มใหญ่ขาขึ้น (เหนือ SMA200)' : 'กำลังสร้างฐานระยะยาว (ใต้ SMA200)';
   const longELo = Math.min(e50, s200, medELo) * (isForex ? 0.992 : 0.97);
   const longEHi = Math.max(Math.min(price, e50), medEHi);
-  const longSl = longELo - safeAtr * 2.8;
-  const longTp1 = Math.max(target1y || 0, price + safeAtr * 7.5, medTp2);
-  const longTp2 = longTp1 + safeAtr * 5.5;
+  const longSl = longELo - safeAtr * 2.5;
+  const longTp1 = Math.max(target1y || 0, higherSwingRes, price + safeAtr * 5.0);
+  const longTp2 = longTp1 + safeAtr * 4.5;
 
   const longPlan = buildInstitutionalPlan(
     'LONG',
-    isForex ? 'Macro Carry & Position (W1)' : 'ระยะยาว (Core / Trend Following)',
+    isForex ? 'ระยะยาว (Macro W1)' : 'ระยะยาว (DCA / Core)',
     '3Y – MAX',
     longScore,
     longRawAction,
@@ -1184,22 +1240,25 @@ export function runOnDeviceAIAnalyst(payload: {
     longSl,
     isForex ? 'ประมาณ 3–9 เดือน' : 'ประมาณ 6–18 เดือน',
     isForex
-      ? 'อิงวัฏจักรดอกเบี้ยนโยบายธนาคารกลาง (Carry Spread) และแนวโน้ม SMA200'
-      : 'อิงรอบวัฏจักรเศรษฐกิจ, โครงสร้าง SMA200 และเป้าราคา/แนวต้านระยะยาว',
-    isForex
-      ? `เน้นเทรดตามกระแส Carry & Macro Trend เหนือ/ใต้ SMA200 (${fp(s200)}) โดยคุม Leverage ต่ำ (1:10–1:50)`
-      : `เน้นสะสมตามแนวโน้มใหญ่เหนือ SMA200 (${fp(s200)}) ใช้จังหวะย่อลงหาฐาน Volume Profile เป็นจุด DCA`,
-    isForex
-      ? [
-          `ลด Leverage เหลือไม่เกิน 1:20–1:50 เพื่อรับดอกเบี้ย Carry และลดแรงเหวี่ยงข้ามสัปดาห์`,
-          `ทยอยถือตามโซนโครงสร้างใหญ่ ${fp(longELo)} – ${fp(longEHi)} สู่เป้า Macro ${fp(longTp1)} – ${fp(longTp2)}`,
-          `ปิดทบทวนหากธนาคารกลางเปลี่ยนทิศทางดอกเบี้ยหรือหลุด ${fp(longSl)}`,
-        ]
-      : [
-          `ทยอยแบ่งไม้สะสม (DCA) 3–4 รอบเมื่อราคาย่อเข้าโซน ${fp(longELo)} – ${fp(longEHi)}`,
-          `ประเมินทบทวนพอร์ตเมื่อราคาขึ้นสู่เป้าระยะยาว ${fp(longTp1)} – ${fp(longTp2)}`,
-          `ทบทวนพื้นฐานใหม่หากราคาปิดสัปดาห์หลุด ${fp(longSl)}`,
-        ]
+      ? `ดูแนวโน้มใหญ่เทียบ SMA200 (${fp(s200)}) และทิศทางดอกเบี้ยธนาคารกลาง`
+      : `เน้นลงทุนตามแนวโน้มใหญ่เทียบ SMA200 (${fp(s200)}) และพื้นฐานระยะยาว`,
+    ({ finalAction, eLo, eHi, tp1, tp2, sl }) => ({
+      durationBasisThai: isForex
+        ? 'อิงรอบดอกเบี้ยนโยบายธนาคารกลางและเส้นแนวโน้ม SMA200'
+        : 'อิงแนวโน้มระยะยาวเหนือ/ใต้ SMA200 และโครงสร้างราคาจริง',
+      planStepsThai:
+        finalAction === 'EXIT'
+          ? [
+              `แนวโน้มระยะยาวยังต่ำกว่าเส้นหลัก SMA200 — รอให้ราคาสร้างฐานมั่นคงก่อนค่อยเริ่มสะสมใหม่`,
+              `จับตาแนวรับสำคัญระยะยาวที่ ${fp(sl)} เพื่อจำกัดความเสียหายของพอร์ต`,
+              `ประเมินพื้นฐานใหม่เมื่อราคาสามารถกลับมายืนเหนือ ${fp(tp1)}`,
+            ]
+          : [
+              `ทยอยแบ่งไม้สะสม (DCA) เมื่อราคาย่อเข้าโซน ${fp(eLo)} – ${fp(eHi)}`,
+              `ทบทวนและแบ่งทำกำไรเมื่อราคาขึ้นสู่เป้าระยะยาว ${fp(tp1)} – ${fp(tp2)}`,
+              `ทบทวนแผนหากราคาปิดสัปดาห์หลุดแนวรับหลัก ${fp(sl)}`,
+            ],
+    })
   );
 
   // Verdict synchronized cleanly with the gated Medium-term institutional plan!
@@ -1376,6 +1435,22 @@ export function runOnDeviceAIAnalyst(payload: {
       SHORT: shortPlan,
       MEDIUM: medPlan,
       LONG: longPlan,
+    },
+    computedIndicators: {
+      rsi14: Number(rsi14.toFixed(1)),
+      ema20: rPx(e20),
+      ema50: rPx(e50),
+      sma200: rPx(s200),
+      macdHistogram: Number(macdH.toFixed(4)),
+      atr14: rPx(atr14),
+      support1: rPx(nearestSwingSup),
+      resistance1: rPx(nearestSwingRes),
+      trendStatus:
+        price > e20 && e20 > e50
+          ? 'UPTREND'
+          : price < e20 && e20 < e50
+          ? 'DOWNTREND'
+          : 'SIDEWAYS',
     },
   };
 }

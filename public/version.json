@@ -1,15 +1,15 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.19",
-  "releasedAt": "2026-12-02T15:25:00.000Z",
+  "version": "1.0.20",
+  "releasedAt": "2026-12-02T15:44:00.000Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.19",
-  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.19/KairoPro-1.0.19-Windows.exe",
-  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.19/KairoPro-1.0.19-macOS.dmg",
-  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.19/KairoPro-1.0.19-Android.apk",
+  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.20",
+  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.20/KairoPro-1.0.20-Windows.exe",
+  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.20/KairoPro-1.0.20-macOS.dmg",
+  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.20/KairoPro-1.0.20-Android.apk",
   "notesThai": [
-    "ปรับโฉมหน้าจอกราฟให้สะอาดตา สบายตา และเข้าใจง่ายใน 1 วินาที: เหลือปุ่มหลักแค่ แท่งเทียน/เส้น, แผน AI, Magic และเมนู ตัวชี้วัด ที่พับเก็บอย่างเป็นระเบียบ + ลบป้ายทับซ้อนบนแกนราคา + สรุป 3 ช่องเข้าใจง่าย (โซนเข้าซื้อ / เป้าทำกำไร / จุดตัดขาดทุน)",
-    "ระบบโหลดกราฟแท่งเทียนจริงย้อนหลังไม่จำกัด (Infinite Left-Scroll Backfill): ลากซ้ายเพื่อโหลดแท่งจริงเพิ่มอัตโนมัติทีละ ~500 แท่ง ย้อนได้จนถึงวันเข้าตลาดจริง (IPO/Listing) โดยไม่กระตุก",
-    "กราฟ TradingView Lightweight-Charts แท้ 60fps + แก้ข้อมูล OHLC จริงครบ 100% ทั้ง Desktop, Mobile และ Server"
+    "รวมศูนย์ระบบหลังบ้าน AI ใหม่ทั้งหมด (Single Source of Truth): โซนราคาบนกราฟ, การ์ดแผนเทรด AI, ขั้นตอน 3 ข้อ, การวิเคราะห์ AI เชิงลึก และเครื่องคำนวณงบ ใช้ตัวเลขและคะแนนชุดเดียวกัน 100% ทุกไทม์เฟรม (สั้น/กลาง/ยาว)",
+    "แก้บั๊กระบบล็อกแผนเดิมที่เผลอล็อกค่าสำรองตั้งแต่ก่อน AI คำนวณเสร็จ + ลบการปั้นตัวเลข R:R ปลอม + ปรับป้ายและคำแนะนำให้สอดคล้องทิศทางจริง (เมื่อแนวโน้มอ่อนแรงจะแจ้ง แนวรับเฝ้าระวัง / ชะลอเข้าซื้อ ไม่หลอกให้ซื้อสวนเทรนด์)",
+    "ลดความรกการ์ดแผนเทรด AI ด้านขวา (ลบปุ่มสลับระยะเวลาซ้ำซ้อน, แสดงเวลาออกแผนและปุ่มวิเคราะห์ใหม่ชัดเจน, สบายตาและเข้าใจง่ายใน 1 วินาที)"
   ]
 }

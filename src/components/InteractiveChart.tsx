@@ -128,11 +128,13 @@ class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
   private _lowPrice: number;
   private _highPrice: number;
   private _isDark: boolean;
+  private _label: string;
 
-  constructor(lowPrice: number, highPrice: number, isDark: boolean) {
+  constructor(lowPrice: number, highPrice: number, isDark: boolean, label = 'โซนเข้าซื้อ') {
     this._lowPrice = Math.min(lowPrice, highPrice);
     this._highPrice = Math.max(lowPrice, highPrice);
     this._isDark = isDark;
+    this._label = label;
   }
 
   attached(param: SeriesAttachedParameter<Time>) {
@@ -179,7 +181,7 @@ class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
             context.setLineDash([]);
             context.font = '700 10px "Noto Sans Thai", system-ui, sans-serif';
             context.fillStyle = self._isDark ? 'rgba(253, 224, 71, 0.85)' : '#B45309';
-            context.fillText('โซนเข้าซื้อ', 10, top + Math.min(height - 4, 14));
+            context.fillText(self._label, 10, top + Math.min(height - 4, 14));
           }
           context.restore();
         });
@@ -1022,8 +1024,21 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     }
 
     if (showPlanOverlay && activePlan && prepared.visibleBars.length >= 2) {
+      const zoneLabel =
+        activePlan.action === 'EXIT'
+          ? 'แนวรับเฝ้าระวัง'
+          : activePlan.action === 'WAIT'
+          ? 'โซนรอรับ'
+          : 'โซนเข้าซื้อ';
+      const tpLabel = activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าขาย';
+
       if (activePlan.entryLow > 0 && activePlan.entryHigh > 0) {
-        const prim = new EntryZoneBandPrimitive(activePlan.entryLow, activePlan.entryHigh, isDark);
+        const prim = new EntryZoneBandPrimitive(
+          activePlan.entryLow,
+          activePlan.entryHigh,
+          isDark,
+          zoneLabel
+        );
         main.attachPrimitive(prim);
         entryPrimitiveRef.current = prim;
       }
@@ -1036,7 +1051,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
-            title: 'เป้าขาย',
+            title: tpLabel,
           })
         );
       }
@@ -1341,17 +1356,25 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         )}
       </div>
 
-      {/* Simple 3-Chip Plain-Thai Plan Summary (Easy to read in 1 second!) */}
+      {/* Simple 3-Chip Plain-Thai Plan Summary (Action-Aware & 100% Identical to AI Plan!) */}
       {showPlanOverlay && activePlan && (
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-xl bg-[#FFF9EB] border border-[#FDE68A] px-2.5 py-2">
-            <div className="text-[10px] font-bold text-[#B45309]">โซนเข้าซื้อ</div>
+            <div className="text-[10px] font-bold text-[#B45309]">
+              {activePlan.action === 'EXIT'
+                ? 'แนวรับเฝ้าระวัง'
+                : activePlan.action === 'WAIT'
+                ? 'โซนรอรับ'
+                : 'โซนเข้าซื้อ'}
+            </div>
             <div className="text-xs font-black text-[#111111] tabular-nums mt-0.5 truncate">
               {formatAssetPrice(activePlan.entryLow, asset)} – {formatAssetPrice(activePlan.entryHigh, asset)}
             </div>
           </div>
           <div className="rounded-xl bg-[#EEFCF3] border border-[#BBF7D0] px-2.5 py-2">
-            <div className="text-[10px] font-bold text-[#047857]">เป้าทำกำไร</div>
+            <div className="text-[10px] font-bold text-[#047857]">
+              {activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าทำกำไร'}
+            </div>
             <div className="text-xs font-black text-[#00A83E] tabular-nums mt-0.5 truncate">
               {formatAssetPrice(activePlan.takeProfit1, asset)}
             </div>

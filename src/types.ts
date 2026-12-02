@@ -246,6 +246,17 @@ export interface AIAnalysisReport {
   actionPlanThai: string;
   riskFactors: string[];
   timeframePlans?: Record<TradeHorizon, TimeframeTradePlan>;
+  computedIndicators?: {
+    rsi14: number;
+    ema20: number;
+    ema50: number;
+    sma200: number;
+    macdHistogram: number;
+    atr14: number;
+    support1: number;
+    resistance1: number;
+    trendStatus: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  };
 }
 
 export interface CompanyProfileReport {

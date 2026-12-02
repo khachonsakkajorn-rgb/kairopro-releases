@@ -11,6 +11,7 @@ import {
   Clock,
   AlertTriangle,
   Sparkles,
+  RefreshCw,
   Users,
   Newspaper,
   ExternalLink,
@@ -709,58 +710,12 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const fxPipSize = isForex ? asset.pipSize || getForexPipSize(asset.symbol, liveMainPrice) : 0.01;
   const fxAtrPips = isForex ? Math.round((sig.atr14 || 0) / Math.max(0.00001, fxPipSize)) : 0;
 
-  const freshActivePlan: TimeframeTradePlan = useMemo(() => {
-    const fromAi = aiReport?.timeframePlans?.[selectedHorizon];
-    if (fromAi) return fromAi;
-    return {
-      horizon: selectedHorizon,
-      labelThai:
-        selectedHorizon === 'SHORT'
-          ? 'ระยะสั้น'
-          : selectedHorizon === 'LONG'
-          ? 'ระยะยาว'
-          : 'ระยะกลาง',
-      timeframeHint:
-        selectedHorizon === 'SHORT'
-          ? '1D – 1M'
-          : selectedHorizon === 'LONG'
-          ? '3Y – MAX'
-          : '3M – 1Y',
-      action: sig.action,
-      actionLabelThai:
-        sig.action === 'ENTRY'
-          ? 'เข้าซื้อสะสมได้'
-          : sig.action === 'WAIT'
-          ? 'รอจังหวะย่อรับ'
-          : 'แบ่งขาย / ชะลอ',
-      convictionScore: sig.score,
-      trendThai: sig.trendThai,
-      entryLow: sig.idealEntryLow,
-      entryHigh: sig.idealEntryHigh,
-      takeProfit1: sig.takeProfit1,
-      takeProfit2: sig.takeProfit2,
-      stopLoss: sig.stopLoss,
-      riskReward: sig.riskReward,
-      estimatedDurationThai:
-        selectedHorizon === 'SHORT'
-          ? 'ประมาณ 3–10 วันทำการ'
-          : selectedHorizon === 'LONG'
-          ? isForex
-            ? 'ประมาณ 3–9 เดือน'
-            : 'ประมาณ 6–18 เดือน'
-          : 'ประมาณ 3–8 สัปดาห์',
-      durationBasisThai: 'ประเมินจากความเร็วการวิ่งของราคาจริง (ATR)',
-      invalidationThai: `ยกเลิกแผนหากแท่งปิดหลุด ${formatAssetPrice(sig.stopLoss, asset)}`,
-      reasoningThai: sig.headline,
-      planStepsThai: [
-        `แบ่งไม้เข้าซื้อในโซน ${formatAssetPrice(sig.idealEntryLow, asset)} – ${formatAssetPrice(sig.idealEntryHigh, asset)}`,
-        `แบ่งล็อกกำไรที่ ${formatAssetPrice(sig.takeProfit1, asset)} และเป้าถัดไป ${formatAssetPrice(sig.takeProfit2, asset)}`,
-        `ตั้งจุดคัดลอสอย่างมีวินัยหากหลุด ${formatAssetPrice(sig.stopLoss, asset)}`,
-      ],
-    };
-  }, [aiReport, selectedHorizon, sig, asset, isForex]);
+  const freshActivePlan: TimeframeTradePlan | null = useMemo(() => {
+    return aiReport?.timeframePlans?.[selectedHorizon] ?? null;
+  }, [aiReport, selectedHorizon]);
 
-  // Persistent Non-Flip-Flopping Locked AI Plan (keeps original timestamp & levels until real structural break)
+  // Persistent Single-Source-of-Truth Locked AI Plan:
+  // NEVER locks fallback scanner data; locks ONLY real candle-computed `aiReport` plans.
   const lastForceNonceRef = useRef<number>(0);
   const lockedPlanBundle = useMemo(() => {
     const force = planRefreshNonce > lastForceNonceRef.current;
@@ -775,14 +730,43 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     });
   }, [asset.id, asset.category, selectedHorizon, liveMainPrice, freshActivePlan, planRefreshNonce]);
 
-  const activePlan = lockedPlanBundle.record.plan;
+  const activePlan: TimeframeTradePlan | null = lockedPlanBundle?.record.plan ?? null;
 
-  const planTp1Pips = isForex
-    ? Math.max(0, Math.round((activePlan.takeProfit1 - liveMainPrice) / Math.max(0.00001, fxPipSize)))
-    : 0;
-  const planSlPips = isForex
-    ? Math.max(0, Math.round((liveMainPrice - activePlan.stopLoss) / Math.max(0.00001, fxPipSize)))
-    : 0;
+  // Unified real-candle indicators for the Left AI Deep Analysis panel (matches Chart & Trade Plan 100%)
+  const effectiveSig = useMemo(() => {
+    const ci = aiReport?.computedIndicators;
+    if (!ci) return sig;
+    return {
+      ...sig,
+      rsi14: ci.rsi14,
+      ema20: ci.ema20,
+      ema50: ci.ema50,
+      sma200: ci.sma200,
+      macdHistogram: ci.macdHistogram,
+      atr14: ci.atr14,
+      support1: ci.support1,
+      resistance1: ci.resistance1,
+      trendStatus: ci.trendStatus,
+      score: activePlan?.convictionScore ?? aiReport.convictionScore,
+      action: activePlan?.action ?? sig.action,
+    };
+  }, [sig, aiReport, activePlan]);
+
+  const planEntryRef = useMemo(() => {
+    if (!activePlan) return liveMainPrice;
+    return activePlan.action === 'ENTRY'
+      ? liveMainPrice
+      : (activePlan.entryLow + activePlan.entryHigh) / 2;
+  }, [activePlan, liveMainPrice]);
+
+  const planTp1Pips =
+    isForex && activePlan
+      ? Math.max(0, Math.round((activePlan.takeProfit1 - planEntryRef) / Math.max(0.00001, fxPipSize)))
+      : 0;
+  const planSlPips =
+    isForex && activePlan
+      ? Math.max(0, Math.round((planEntryRef - activePlan.stopLoss) / Math.max(0.00001, fxPipSize)))
+      : 0;
 
   const myCostVal = savedCost && savedCost > 0 ? savedCost : null;
   const myPnlPct = myCostVal !== null ? ((liveMainPrice - myCostVal) / myCostVal) * 100 : null;
@@ -790,21 +774,17 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const exDivDate =
     formatThaiDateShort(asset.upcomingExDivTs) || formatThaiDateShort(asset.recentExDivTs);
 
-  // Position sizing math (equities vs dedicated institutional Forex Lot / Leverage calculator)
+  // Position sizing math synced 100% with activePlan's unified entry reference (zero Baht vs % mismatch!)
   const budgetTHBNum = Math.max(0, parseFloat(planBudgetTHB) || 0);
   const fxSizing = useMemo(() => {
-    if (!isForex) return null;
-    const refEntry =
-      activePlan.action === 'ENTRY'
-        ? liveMainPrice
-        : (activePlan.entryLow + activePlan.entryHigh) / 2;
+    if (!isForex || !activePlan) return null;
     const slPipsDist = Math.max(
       5,
-      Math.round(Math.abs(refEntry - activePlan.stopLoss) / Math.max(0.00001, fxPipSize))
+      Math.round(Math.abs(planEntryRef - activePlan.stopLoss) / Math.max(0.00001, fxPipSize))
     );
     const tp1PipsDist = Math.max(
       5,
-      Math.round(Math.abs(activePlan.takeProfit1 - refEntry) / Math.max(0.00001, fxPipSize))
+      Math.round(Math.abs(activePlan.takeProfit1 - planEntryRef) / Math.max(0.00001, fxPipSize))
     );
     return computeForexPositionSizing({
       symbol: asset.symbol,
@@ -824,6 +804,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   }, [
     isForex,
     activePlan,
+    planEntryRef,
     liveMainPrice,
     fxPipSize,
     asset,
@@ -836,28 +817,33 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
 
   const budgetNative =
     asset.currency === 'USD' ? budgetTHBNum / Math.max(1, fxRate) : budgetTHBNum;
-  const estShares = liveMainPrice > 0 ? budgetNative / liveMainPrice : 0;
+  const estShares = planEntryRef > 0 ? budgetNative / planEntryRef : 0;
   const estProfitTHB = fxSizing
     ? fxSizing.estProfitTHB
-    : estShares *
-      Math.max(0, activePlan.takeProfit1 - liveMainPrice) *
-      (asset.currency === 'USD' ? fxRate : 1);
+    : activePlan
+    ? estShares *
+      Math.max(0, activePlan.takeProfit1 - planEntryRef) *
+      (asset.currency === 'USD' ? fxRate : 1)
+    : 0;
   const estLossTHB = fxSizing
     ? fxSizing.estLossTHB
-    : estShares *
-      Math.max(0, liveMainPrice - activePlan.stopLoss) *
-      (asset.currency === 'USD' ? fxRate : 1);
+    : activePlan
+    ? estShares *
+      Math.max(0, planEntryRef - activePlan.stopLoss) *
+      (asset.currency === 'USD' ? fxRate : 1)
+    : 0;
   const totalRewardRisk = Math.max(1, estProfitTHB + estLossTHB);
   const rewardBarPct = Math.min(88, Math.max(12, (estProfitTHB / totalRewardRisk) * 100));
 
   const handleCopyPlan = () => {
+    if (!activePlan) return;
     const text = `แผนเทรด ${displaySymbol} — ${activePlan.labelThai} (${activePlan.timeframeHint})
 สถานะ: ${activePlan.actionLabelThai} (${activePlan.convictionScore}/100)
 ราคาปัจจุบัน: ${formatAssetPrice(liveMainPrice, asset)}
 ระยะเวลาที่คาดการณ์: ${activePlan.estimatedDurationThai}
-โซนเข้าซื้อ: ${formatAssetPrice(activePlan.entryLow, asset)} – ${formatAssetPrice(activePlan.entryHigh, asset)}
+โซนแนวรับ/เข้าซื้อ: ${formatAssetPrice(activePlan.entryLow, asset)} – ${formatAssetPrice(activePlan.entryHigh, asset)}
 เป้าทำกำไร: ${formatAssetPrice(activePlan.takeProfit1, asset)} (ถัดไป ${formatAssetPrice(activePlan.takeProfit2, asset)}) • R:R ${activePlan.riskReward}x
-จุดคัดลอส: ${formatAssetPrice(activePlan.stopLoss, asset)}`;
+จุดตัดขาดทุน: ${formatAssetPrice(activePlan.stopLoss, asset)}`;
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedPlan(true);
     setTimeout(() => setCopiedPlan(false), 2000);
@@ -1130,10 +1116,10 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               key={asset.id}
               asset={asset}
               candles={activeCandles}
-              activePlan={activePlan}
-              lockedPlanRecord={lockedPlanBundle.record}
-              planLiveStatus={lockedPlanBundle.liveStatus}
-              planStatusLabel={lockedPlanBundle.statusLabelThai}
+              activePlan={activePlan ?? undefined}
+              lockedPlanRecord={lockedPlanBundle?.record ?? null}
+              planLiveStatus={lockedPlanBundle?.liveStatus}
+              planStatusLabel={lockedPlanBundle?.statusLabelThai}
               onForceRefreshPlan={() => setPlanRefreshNonce((n) => n + 1)}
               loading={(loadingDetail && dailyCandles.length === 0) || loadingTfChart}
               loadingMoreHistory={loadingMoreHistory}
@@ -1282,17 +1268,25 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                   <h2 className="text-base font-black text-[#111111] leading-tight">
                     AI วิเคราะห์เชิงลึก & สัญญาณกราฟ
                   </h2>
-                  {aiReport?.verdictBadge && (
-                    <span className="text-xs font-bold text-[#009939]">
-                      {aiReport.verdictBadge}
+                  {activePlan && (
+                    <span
+                      className={`text-xs font-bold ${
+                        activePlan.action === 'ENTRY'
+                          ? 'text-[#009939]'
+                          : activePlan.action === 'WAIT'
+                          ? 'text-[#B45309]'
+                          : 'text-[#E11D48]'
+                      }`}
+                    >
+                      {activePlan.labelThai}: {activePlan.actionLabelThai} • {activePlan.trendThai}
                     </span>
                   )}
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                {aiReport && (
-                  <MiniScoreRing score={aiReport.convictionScore} size={38} strokeWidth={3.4} />
+                {activePlan && (
+                  <MiniScoreRing score={activePlan.convictionScore} size={38} strokeWidth={3.4} />
                 )}
               </div>
             </div>
@@ -1308,14 +1302,14 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 flex flex-col items-center justify-center">
                     <FourPillarRadarSVG
-                      technical={aiReport?.factorScores?.technical ?? sig.score}
-                      momentum={aiReport?.factorScores?.momentum ?? sig.score}
+                      technical={aiReport?.factorScores?.technical ?? effectiveSig.score}
+                      momentum={aiReport?.factorScores?.momentum ?? effectiveSig.score}
                       fundamental={aiReport?.factorScores?.fundamental ?? 60}
                       sentiment={aiReport?.factorScores?.sentiment ?? 55}
                     />
                   </div>
                   <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 flex flex-col items-center justify-center gap-2.5">
-                    <RsiGaugeSVG rsi={sig.rsi14} />
+                    <RsiGaugeSVG rsi={effectiveSig.rsi14} />
                     <div className="flex items-center gap-4 text-xs font-bold text-[#64748B] tabular-nums">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-full bg-[#00C853]" />
@@ -1344,8 +1338,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                   </div>
                 )}
 
-                {/* Visual Technical Indicator Matrix (EMA / MACD / BB / S-R) */}
-                <TechnicalMatrixSVG asset={asset} price={liveMainPrice} sig={sig} />
+                {/* Visual Technical Indicator Matrix (Synced to Real-Candle Indicators!) */}
+                <TechnicalMatrixSVG asset={asset} price={liveMainPrice} sig={effectiveSig} />
 
                 {/* Redesigned Visual Risk Cards (Clean, Readable, Icon-Led — NOT tiny bullets) */}
                 {aiReport?.riskFactors && aiReport.riskFactors.length > 0 && (
@@ -2387,50 +2381,33 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
             RIGHT COLUMN (4 COLS): AI PLAN + SIZER + COST + LIVE NEWS (NATURAL SCROLL)
             ════════════════════════════════════════════════════════════════ */}
         <div className="lg:col-span-4 space-y-4 sm:space-y-5 min-w-0">
-          {/* A. VISUAL AI TRADE PLAN CARD */}
+          {/* A. CLEAN UNIFIED AI TRADE PLAN CARD (Single Source of Truth with Chart & Deep Analysis) */}
           <motion.section
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22, delay: 0.03 }}
             className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_18px_rgba(17,17,17,0.03)] space-y-4"
           >
-            {/* Header + Horizon Switcher + Icon Copy */}
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
+            {/* Clean Header: Title + Quick Alert + Refresh + Copy (No duplicate horizon switcher!) */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <div className="w-8 h-8 rounded-full bg-[#111111] text-[#5DF591] flex items-center justify-center shrink-0">
                   <Sparkles className="w-4 h-4" />
                 </div>
-                <h2 className="text-base font-black text-[#111111]">แผนเทรด AI</h2>
+                <div className="min-w-0">
+                  <h2 className="text-base font-black text-[#111111] leading-tight truncate">
+                    แผนเทรด AI
+                  </h2>
+                  {lockedPlanBundle?.record && (
+                    <div className="text-[10px] font-semibold text-[#94A3B8] truncate">
+                      ออกแผน {lockedPlanBundle.record.createdDateThai}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <div className="inline-flex bg-[#F3F5F8] p-1 rounded-full">
-                  {(
-                    [
-                      { id: 'SHORT', label: 'สั้น' },
-                      { id: 'MEDIUM', label: 'กลาง' },
-                      { id: 'LONG', label: 'ยาว' },
-                    ] as const
-                  ).map((h) => {
-                    const active = selectedHorizon === h.id;
-                    return (
-                      <button
-                        key={h.id}
-                        type="button"
-                        onClick={() => setSelectedHorizon(h.id)}
-                        className={`px-2.5 py-1 rounded-full text-xs font-extrabold transition cursor-pointer ${
-                          active
-                            ? 'bg-[#111111] text-white shadow-xs'
-                            : 'text-[#64748B] hover:text-[#111111]'
-                        }`}
-                      >
-                        {h.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {onQuickSetPlanAlerts && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {activePlan && onQuickSetPlanAlerts && (
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.94 }}
@@ -2439,7 +2416,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                       setQuickAlertDone(true);
                       setTimeout(() => setQuickAlertDone(false), 2600);
                     }}
-                    title="ตั้งแจ้งเตือนราคาอัตโนมัติที่จุด TP1 และ SL ตามแผน AI"
+                    title="ตั้งแจ้งเตือนราคาที่จุดเป้าขายและตัดขาดทุนตามแผน AI"
                     className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 border text-[11px] font-extrabold transition cursor-pointer shrink-0 ${
                       quickAlertDone
                         ? 'bg-[#E8FBF0] border-[#BBF7D0] text-[#009939]'
@@ -2454,219 +2431,262 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                     ) : (
                       <>
                         <BellPlus className="w-3.5 h-3.5 text-[#00B843]" />
-                        <span>เตือน TP/SL</span>
+                        <span>เตือน</span>
                       </>
                     )}
                   </motion.button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleCopyPlan}
-                  title={copiedPlan ? 'คัดลอกแผนแล้ว' : 'คัดลอกแผนเทรด'}
-                  aria-label={copiedPlan ? 'คัดลอกแผนแล้ว' : 'คัดลอกแผนเทรด'}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center border transition cursor-pointer ${
-                    copiedPlan
-                      ? 'bg-[#E8FBF0] border-[#BBF7D0] text-[#009939]'
-                      : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#E2E7EE] text-[#111111]'
-                  }`}
-                >
-                  {copiedPlan ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-            </div>
+                {activePlan && (
+                  <button
+                    type="button"
+                    onClick={() => setPlanRefreshNonce((n) => n + 1)}
+                    title="วิเคราะห์แผน AI ใหม่จากราคาล่าสุด"
+                    aria-label="วิเคราะห์แผน AI ใหม่"
+                    className="w-8 h-8 rounded-full flex items-center justify-center bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E2E7EE] text-[#475569] hover:text-[#111111] transition cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                )}
 
-            {/* Multi-Timeframe Alignment Strip */}
-            {aiReport?.timeframePlans && (
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['SHORT', 'MEDIUM', 'LONG'] as TradeHorizon[]).map((h) => {
-                  const p = aiReport.timeframePlans![h];
-                  const isSelected = selectedHorizon === h;
-                  const dotColor =
-                    p.action === 'ENTRY'
-                      ? 'bg-[#00C853]'
-                      : p.action === 'WAIT'
-                      ? 'bg-[#F59E0B]'
-                      : 'bg-[#EB3B5A]';
-                  return (
-                    <button
-                      key={h}
-                      type="button"
-                      onClick={() => setSelectedHorizon(h)}
-                      title={`${p.labelThai} • ${p.actionLabelThai}`}
-                      className={`rounded-2xl px-2 py-2 flex items-center justify-between gap-1 border transition cursor-pointer min-w-0 ${
-                        isSelected
-                          ? 'bg-[#111111] text-white border-[#111111]'
-                          : 'bg-[#F4F6FA] text-[#111111] border-[#EAEEF4] hover:border-[#CFD8E3]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1 min-w-0">
-                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
-                        <span className="text-[10px] font-extrabold truncate">
-                          {h === 'SHORT' ? '1D–1M' : h === 'MEDIUM' ? '3M–1Y' : '3Y+'}
-                        </span>
-                      </div>
-                      <div className={isSelected ? 'bg-white rounded-full p-0.5' : ''}>
-                        <MiniScoreRing score={p.convictionScore} size={24} strokeWidth={2.5} />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Verdict + Duration + R:R Strip */}
-            <div
-              className={`rounded-2xl p-3.5 border space-y-2.5 ${
-                activePlan.action === 'ENTRY'
-                  ? 'bg-[#EEFCF3] border-[#BBF7D0]'
-                  : activePlan.action === 'WAIT'
-                  ? 'bg-[#FFF9EB] border-[#FDE68A]'
-                  : 'bg-[#FFF1F3] border-[#FECDD3]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                      activePlan.action === 'ENTRY'
-                        ? 'bg-[#5DF591] text-[#111111]'
-                        : activePlan.action === 'WAIT'
-                        ? 'bg-[#FEF3C7] text-[#B45309]'
-                        : 'bg-[#FFE4E8] text-[#E11D48]'
+                {activePlan && (
+                  <button
+                    type="button"
+                    onClick={handleCopyPlan}
+                    title={copiedPlan ? 'คัดลอกแผนแล้ว' : 'คัดลอกแผนเทรด'}
+                    aria-label={copiedPlan ? 'คัดลอกแผนแล้ว' : 'คัดลอกแผนเทรด'}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center border transition cursor-pointer ${
+                      copiedPlan
+                        ? 'bg-[#E8FBF0] border-[#BBF7D0] text-[#009939]'
+                        : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#E2E7EE] text-[#111111]'
                     }`}
                   >
-                    {activePlan.action === 'ENTRY' ? (
-                      <CheckCircle2 className="w-4 h-4" />
-                    ) : activePlan.action === 'WAIT' ? (
-                      <Clock className="w-4 h-4" />
-                    ) : (
-                      <AlertTriangle className="w-4 h-4" />
-                    )}
-                  </div>
-                  <span className="text-sm font-black text-[#111111] truncate">
-                    {activePlan.actionLabelThai}
-                  </span>
-                </div>
-                <MiniScoreRing score={activePlan.convictionScore} size={32} strokeWidth={3} />
-              </div>
-
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span
-                  title={activePlan.durationBasisThai}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] font-extrabold text-[#111111]"
-                >
-                  <Timer className="w-3.5 h-3.5 text-[#00B843]" />
-                  <span>{activePlan.estimatedDurationThai}</span>
-                </span>
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#111111] text-[#5DF591] text-[11px] font-black tabular-nums">
-                  R:R {activePlan.riskReward}x
-                </span>
+                    {copiedPlan ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Full Visual SVG Trade Track */}
-            <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 pt-2.5 pb-1.5">
-              <TradeRangeTrackSVG
-                asset={asset}
-                currentPrice={liveMainPrice}
-                stopLoss={activePlan.stopLoss}
-                entryLow={activePlan.entryLow}
-                entryHigh={activePlan.entryHigh}
-                tp1={activePlan.takeProfit1}
-                tp2={activePlan.takeProfit2}
-              />
-            </div>
-
-            {/* 3 Icon-Led Price Tiles */}
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-2.5 min-w-0">
-                <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#009939]">
-                  <Target className="w-3 h-3 shrink-0" />
-                  <span className="truncate">Entry</span>
-                </div>
-                <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
-                  {formatAssetPrice(activePlan.entryLow, asset)}
-                </div>
-                <div className="text-[10px] font-bold text-[#94A3B8] tabular-nums truncate">
-                  – {formatAssetPrice(activePlan.entryHigh, asset)}
-                </div>
+            {!activePlan ? (
+              <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+                <Loader2 className="w-5 h-5 animate-spin text-[#00B843]" />
+                <span>กำลังคำนวณแผนเทรดจากแท่งเทียนจริง...</span>
               </div>
-
-              <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-2.5 min-w-0">
-                <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#00B843]">
-                  <TrendingUp className="w-3 h-3 shrink-0" />
-                  <span className="truncate">TP1 / TP2</span>
-                </div>
-                <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
-                  {formatAssetPrice(activePlan.takeProfit1, asset)}
-                </div>
-                <div className="text-[10px] font-bold text-[#0284C7] tabular-nums truncate">
-                  {isForex ? `+${planTp1Pips}p • ` : ''}
-                  {formatAssetPrice(activePlan.takeProfit2, asset)}
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-[#FFF6F7] border border-[#FECDD3] p-2.5 min-w-0">
-                <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#E11D48]">
-                  <ShieldAlert className="w-3 h-3 shrink-0" />
-                  <span className="truncate">SL</span>
-                </div>
-                <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
-                  {formatAssetPrice(activePlan.stopLoss, asset)}
-                </div>
-                <div className="text-[10px] font-bold text-[#E11D48] tabular-nums truncate">
-                  {isForex ? `-${planSlPips} pips` : activePlan.timeframeHint}
-                </div>
-              </div>
-            </div>
-
-            {/* Collapsible 3-Step Execution Checklist */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowPlanSteps((v) => !v)}
-                className="w-full py-2 px-3 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] flex items-center justify-between text-xs font-extrabold text-[#475569] transition cursor-pointer"
-              >
-                <span>ขั้นตอน & เงื่อนไขแผน</span>
-                <ChevronDown
-                  className={`w-4 h-4 transition-transform duration-200 ${
-                    showPlanSteps ? 'rotate-180 text-[#111111]' : ''
-                  }`}
-                />
-              </button>
-
-              <AnimatePresence initial={false}>
-                {showPlanSteps && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.18 }}
-                    className="overflow-hidden"
-                  >
-                    <div className="mt-2 rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2">
-                      <p className="text-xs text-[#475569] font-semibold leading-relaxed">
-                        {activePlan.reasoningThai}
-                      </p>
-                      <ol className="space-y-1.5 text-xs text-[#111111]">
-                        {activePlan.planStepsThai.map((st, idx) => (
-                          <li key={idx} className="flex items-start gap-2 leading-relaxed">
-                            <span className="w-4 h-4 rounded-full bg-[#111111] text-[#5DF591] text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
-                              {idx + 1}
+            ) : (
+              <>
+                {/* ONE Unified Horizon Selector (Synchronized Score & Action!) */}
+                {aiReport?.timeframePlans && (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['SHORT', 'MEDIUM', 'LONG'] as TradeHorizon[]).map((h) => {
+                      const isSelected = selectedHorizon === h;
+                      const p = isSelected ? activePlan : aiReport.timeframePlans![h];
+                      const dotColor =
+                        p.action === 'ENTRY'
+                          ? 'bg-[#00C853]'
+                          : p.action === 'WAIT'
+                          ? 'bg-[#F59E0B]'
+                          : 'bg-[#EB3B5A]';
+                      return (
+                        <button
+                          key={h}
+                          type="button"
+                          onClick={() => setSelectedHorizon(h)}
+                          title={`${p.labelThai} • ${p.actionLabelThai}`}
+                          className={`rounded-2xl px-2.5 py-2 flex flex-col gap-1 border transition cursor-pointer min-w-0 text-left ${
+                            isSelected
+                              ? 'bg-[#111111] text-white border-[#111111] shadow-xs'
+                              : 'bg-[#F4F6FA] text-[#111111] border-[#EAEEF4] hover:border-[#CFD8E3]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 w-full">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-black truncate">
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                              {h === 'SHORT' ? 'สั้น' : h === 'MEDIUM' ? 'กลาง' : 'ยาว'}
                             </span>
-                            <span>{st}</span>
-                          </li>
-                        ))}
-                      </ol>
-                      <div className="text-[11px] text-[#64748B] pt-1.5 border-t border-[#EAEEF4]">
-                        {activePlan.invalidationThai}
+                            <span
+                              className={`text-[11px] font-black tabular-nums ${
+                                isSelected ? 'text-[#5DF591]' : 'text-[#475569]'
+                              }`}
+                            >
+                              {p.convictionScore}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-[10px] font-semibold truncate ${
+                              isSelected ? 'text-white/70' : 'text-[#94A3B8]'
+                            }`}
+                          >
+                            {h === 'SHORT' ? '1D–1M' : h === 'MEDIUM' ? '3M–1Y' : '3Y+'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Unified Verdict + Honest R:R Strip */}
+                <div
+                  className={`rounded-2xl p-3.5 border space-y-2.5 ${
+                    activePlan.action === 'ENTRY'
+                      ? 'bg-[#EEFCF3] border-[#BBF7D0]'
+                      : activePlan.action === 'WAIT'
+                      ? 'bg-[#FFF9EB] border-[#FDE68A]'
+                      : 'bg-[#FFF1F3] border-[#FECDD3]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                          activePlan.action === 'ENTRY'
+                            ? 'bg-[#5DF591] text-[#111111]'
+                            : activePlan.action === 'WAIT'
+                            ? 'bg-[#FEF3C7] text-[#B45309]'
+                            : 'bg-[#FFE4E8] text-[#E11D48]'
+                        }`}
+                      >
+                        {activePlan.action === 'ENTRY' ? (
+                          <CheckCircle2 className="w-4 h-4" />
+                        ) : activePlan.action === 'WAIT' ? (
+                          <Clock className="w-4 h-4" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-[#111111] truncate">
+                          {activePlan.actionLabelThai}
+                        </div>
+                        <div className="text-[11px] font-semibold text-[#64748B] truncate">
+                          {activePlan.trendThai}
+                        </div>
                       </div>
                     </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+                    <MiniScoreRing score={activePlan.convictionScore} size={34} strokeWidth={3} />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span
+                      title={activePlan.durationBasisThai}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] font-extrabold text-[#111111]"
+                    >
+                      <Timer className="w-3.5 h-3.5 text-[#00B843]" />
+                      <span>{activePlan.estimatedDurationThai}</span>
+                    </span>
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#111111] text-[#5DF591] text-[11px] font-black tabular-nums">
+                      คุ้มค่า R:R {activePlan.riskReward}x
+                    </span>
+                  </div>
+                </div>
+
+                {/* Full Visual SVG Trade Track */}
+                <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 pt-2.5 pb-1.5">
+                  <TradeRangeTrackSVG
+                    asset={asset}
+                    currentPrice={liveMainPrice}
+                    stopLoss={activePlan.stopLoss}
+                    entryLow={activePlan.entryLow}
+                    entryHigh={activePlan.entryHigh}
+                    tp1={activePlan.takeProfit1}
+                    tp2={activePlan.takeProfit2}
+                  />
+                </div>
+
+                {/* 3 Plain-Thai Price Tiles (100% Identical to Chart!) */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-2xl bg-[#FFF9EB] border border-[#FDE68A] p-2.5 min-w-0">
+                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#B45309]">
+                      <Target className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        {activePlan.action === 'EXIT' ? 'แนวรับเฝ้าระวัง' : 'โซนเข้าซื้อ'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
+                      {formatAssetPrice(activePlan.entryLow, asset)}
+                    </div>
+                    <div className="text-[10px] font-bold text-[#94A3B8] tabular-nums truncate">
+                      – {formatAssetPrice(activePlan.entryHigh, asset)}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2.5 min-w-0">
+                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#009939]">
+                      <TrendingUp className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        {activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าทำกำไร'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
+                      {formatAssetPrice(activePlan.takeProfit1, asset)}
+                    </div>
+                    <div className="text-[10px] font-bold text-[#0284C7] tabular-nums truncate">
+                      {isForex ? `+${planTp1Pips}p • ` : 'ถัดไป '}
+                      {formatAssetPrice(activePlan.takeProfit2, asset)}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#FFF6F7] border border-[#FECDD3] p-2.5 min-w-0">
+                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#E11D48]">
+                      <ShieldAlert className="w-3 h-3 shrink-0" />
+                      <span className="truncate">ตัดขาดทุน</span>
+                    </div>
+                    <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
+                      {formatAssetPrice(activePlan.stopLoss, asset)}
+                    </div>
+                    <div className="text-[10px] font-bold text-[#E11D48] tabular-nums truncate">
+                      {isForex ? `-${planSlPips} pips` : activePlan.timeframeHint}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Collapsible 3-Step Execution Checklist (100% Matched Prices & Action!) */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPlanSteps((v) => !v)}
+                    className="w-full py-2 px-3 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] flex items-center justify-between text-xs font-extrabold text-[#475569] transition cursor-pointer"
+                  >
+                    <span>วิธีทำตามแผนนี้ (3 ขั้นตอน)</span>
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-200 ${
+                        showPlanSteps ? 'rotate-180 text-[#111111]' : ''
+                      }`}
+                    />
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {showPlanSteps && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="mt-2 rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2">
+                          <p className="text-xs text-[#475569] font-semibold leading-relaxed">
+                            {activePlan.reasoningThai}
+                          </p>
+                          <ol className="space-y-1.5 text-xs text-[#111111]">
+                            {activePlan.planStepsThai.map((st, idx) => (
+                              <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                                <span className="w-4 h-4 rounded-full bg-[#111111] text-[#5DF591] text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                                  {idx + 1}
+                                </span>
+                                <span>{st}</span>
+                              </li>
+                            ))}
+                          </ol>
+                          <div className="text-[11px] text-[#64748B] pt-1.5 border-t border-[#EAEEF4]">
+                            {activePlan.invalidationThai}
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </>
+            )}
           </motion.section>
 
           {/* B. QUICK POSITION SIZER (Dedicated Forex Leverage, Margin & Safety OR Stock Simulator) */}
@@ -2784,7 +2804,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                   <div className="flex items-center justify-between text-[10.5px] font-extrabold text-[#64748B]">
                     <span>จุดออกไม้แนะนำ ({fxSizing.orders} ไม้ × {fxSizing.perOrderLot.toFixed(2)} Lot)</span>
                     <span className="text-[#E11D48] tabular-nums">
-                      SL {formatAssetPrice(activePlan.stopLoss, asset)} ({fxSizing.slPips}p)
+                      SL {formatAssetPrice(activePlan?.stopLoss ?? liveMainPrice, asset)} ({fxSizing.slPips}p)
                     </span>
                   </div>
                   <div className="space-y-1">
@@ -2869,15 +2889,22 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                   : asset.category === 'GOLD'
                   ? 'หน่วย'
                   : 'หุ้น';
-              const entryMid = activePlan.entryHigh || liveMainPrice || 1;
+              const entryRef = planEntryRef || liveMainPrice || 1;
+              const tp1Px = activePlan?.takeProfit1 ?? liveMainPrice * 1.08;
+              const tp2Px = activePlan?.takeProfit2 ?? liveMainPrice * 1.15;
+              const slPx = activePlan?.stopLoss ?? liveMainPrice * 0.94;
+              const eHiPx = activePlan?.entryHigh ?? liveMainPrice * 0.98;
+              const eLoPx = activePlan?.entryLow ?? liveMainPrice * 0.95;
+              const isEntryNow = activePlan?.action === 'ENTRY';
+
               const tp2ProfitTHB =
-                entryMid > 0 && activePlan.takeProfit2 > entryMid
-                  ? ((activePlan.takeProfit2 - entryMid) / entryMid) * budgetVal
+                entryRef > 0 && tp2Px > entryRef
+                  ? ((tp2Px - entryRef) / entryRef) * budgetVal
                   : estProfitTHB * 1.6;
-              const tp1Pct = entryMid > 0 ? ((activePlan.takeProfit1 - entryMid) / entryMid) * 100 : 0;
-              const tp2Pct = entryMid > 0 ? ((activePlan.takeProfit2 - entryMid) / entryMid) * 100 : 0;
-              const slPct = entryMid > 0 ? ((activePlan.stopLoss - entryMid) / entryMid) * 100 : 0;
-              const rrRatio = estLossTHB > 0 ? estProfitTHB / estLossTHB : 0;
+              const tp1Pct = entryRef > 0 ? ((tp1Px - entryRef) / entryRef) * 100 : 0;
+              const tp2Pct = entryRef > 0 ? ((tp2Px - entryRef) / entryRef) * 100 : 0;
+              const slPct = entryRef > 0 ? ((slPx - entryRef) / entryRef) * 100 : 0;
+              const rrRatio = activePlan?.riskReward ?? (estLossTHB > 0 ? estProfitTHB / estLossTHB : 0);
 
               // Dividend synced with current budget (net after 15% US / 10% TH tax)
               const divYieldPct =
@@ -2887,25 +2914,33 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               const estDivAnnualTHB =
                 divYieldPct > 0 ? budgetVal * (divYieldPct / 100) * taxMult : 0;
 
-              // Stock tranche split (1, 2, or 3 entries)
+              // Stock tranche split (1, 2, or 3 entries) synced with activePlan action!
+              const firstPrice = isEntryNow ? liveMainPrice : Math.min(liveMainPrice, eHiPx);
               const trancheWeights =
                 stockTranches === 1 ? [1] : stockTranches === 2 ? [0.5, 0.5] : [0.4, 0.35, 0.25];
               const tranchePrices =
                 stockTranches === 1
-                  ? [liveMainPrice]
+                  ? [firstPrice]
                   : stockTranches === 2
-                  ? [liveMainPrice, Math.min(liveMainPrice, activePlan.entryLow || liveMainPrice * 0.97)]
+                  ? [firstPrice, Math.min(firstPrice, eLoPx)]
                   : [
-                      liveMainPrice,
-                      Math.min(liveMainPrice, activePlan.entryHigh || liveMainPrice * 0.98),
-                      Math.min(liveMainPrice, activePlan.entryLow || liveMainPrice * 0.95),
+                      firstPrice,
+                      Math.min(firstPrice, (eLoPx + eHiPx) / 2),
+                      Math.min(firstPrice, eLoPx),
                     ];
               const trancheLabels =
                 stockTranches === 1
-                  ? ['ไม้เดียว (ราคาตลาด)']
+                  ? [isEntryNow ? 'ไม้เดียว (ราคาปัจจุบัน)' : 'ไม้เดียว (รอเข้าโซนรับ AI)']
                   : stockTranches === 2
-                  ? ['ไม้ที่ 1 (ราคาปัจจุบัน)', 'ไม้ที่ 2 (โซนแนวรับ AI)']
-                  : ['ไม้ที่ 1 (ราคาปัจจุบัน)', 'ไม้ที่ 2 (โซนย่อตัว)', 'ไม้ที่ 3 (แนวรับลึก)'];
+                  ? [
+                      isEntryNow ? 'ไม้ที่ 1 (ราคาปัจจุบัน)' : 'ไม้ที่ 1 (ขอบบนโซนรับ AI)',
+                      'ไม้ที่ 2 (ขอบล่างโซนรับ AI)',
+                    ]
+                  : [
+                      isEntryNow ? 'ไม้ที่ 1 (ราคาปัจจุบัน)' : 'ไม้ที่ 1 (ขอบบนโซนรับ AI)',
+                      'ไม้ที่ 2 (กลางโซนรับ AI)',
+                      'ไม้ที่ 3 (ขอบล่างโซนรับ AI)',
+                    ];
 
               // DCA Projection (conservative realistic 8% p.a. equity/ETF + net dividend yield capped cleanly)
               const baseAnnualGrowth =
