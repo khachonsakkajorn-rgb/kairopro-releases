@@ -299,9 +299,9 @@ jobs:
           APK_SHA: ${{ needs.build-android.outputs.sha256 }}
           APK_SIGN: ${{ needs.build-android.outputs.signed }}
         run: |
-          EXISTING=$(gh release view "$TAG_NAME" --json body -q .body)
+          EXISTING=$(gh release view "$TAG_NAME" -R "$GITHUB_REPOSITORY" --json body -q .body)
           TABLE=$(printf '\n\n### รหัสตรวจสอบความแท้ของไฟล์ (SHA-256 Checksums)\n| แพลตฟอร์ม | ไฟล์ติดตั้ง | สถานะลงนามดิจิทัล | SHA-256 |\n|---|---|---|---|\n| Windows | `%s` | %s | `%s` |\n| macOS | `%s` | %s | `%s` |\n| Android | `%s` | %s | `%s` |\n' \
             "${WIN_FILE:-N/A}" "${WIN_SIGN:-Pending}" "${WIN_SHA:-N/A}" \
             "${MAC_FILE:-N/A}" "${MAC_SIGN:-Pending}" "${MAC_SHA:-N/A}" \
             "${APK_FILE:-N/A}" "${APK_SIGN:-Pending}" "${APK_SHA:-N/A}")
-          gh release edit "$TAG_NAME" --notes "${EXISTING}${TABLE}"
+          gh release edit "$TAG_NAME" -R "$GITHUB_REPOSITORY" --notes "${EXISTING}${TABLE}"
