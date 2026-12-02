@@ -3,7 +3,7 @@
   "description": "KairoPro — Real-Time Multi-Market & AI Wealth Terminal",
   "author": "Mr.KAJORN",
   "private": true,
-  "version": "1.0.6",
+  "version": "1.0.7",
   "type": "module",
   "scripts": {
     "dev": "vite",

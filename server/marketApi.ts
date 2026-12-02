@@ -5393,13 +5393,13 @@ export function marketApiPlugin(): Plugin {
             return;
           }
 
-          // ── Stock Compare (2–3 assets side-by-side with real candles + Python AI) ──
+          // ── Stock Compare (up to 8 assets side-by-side with real candles + AI) ──
           if (pathname === '/api/universe/compare') {
             const rawIds = (parsed.searchParams.get('ids') || '')
               .split(',')
               .map((s) => s.trim())
               .filter(Boolean)
-              .slice(0, 3);
+              .slice(0, 8);
 
             const resolvedItems = rawIds
               .map((id) => universeById.get(id) || universeBySymbol.get(id.toUpperCase()))

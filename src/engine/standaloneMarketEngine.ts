@@ -3343,7 +3343,7 @@ export async function handleStandaloneApi(
     }
 
     if (pathname === '/api/universe/compare') {
-      const rawIds = (parsed.searchParams.get('ids') || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 3);
+      const rawIds = (parsed.searchParams.get('ids') || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8);
       const resolvedItems = rawIds
         .map((id) => universeById.get(id) || universeBySymbol.get(id.toUpperCase()))
         .filter((x): x is UniverseAssetItem => Boolean(x));

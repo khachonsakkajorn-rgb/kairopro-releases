@@ -26,6 +26,7 @@ import {
 } from '../types';
 import { computePortfolioSummary } from '../utils/portfolioEngine';
 import { AssetLogoAvatar, PriceFlashSpan } from './SignalScannerView';
+import { MiniScoreRing } from './VisualWidgets';
 import { formatCurrency, formatPercent, formatShares } from '../utils/format';
 import { apiFetch } from '../engine/apiFetch';
 import { parseSlipOnDeviceOffline } from '../engine/onDeviceSlipOcr';
@@ -362,89 +363,168 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
 
   return (
     <div className="space-y-4 pb-14">
-      {/* Hero Portfolio Summary Card */}
+      {/* Hero Portfolio Summary Card with Graphic SVG Donut Allocation */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25 }}
         className="rounded-3xl bg-white border border-[#EAEEF4] p-5 sm:p-6 shadow-[0_2px_16px_rgba(17,17,17,0.03)] space-y-5"
       >
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#009939] bg-[#E8FBF0] px-3 py-1 rounded-full mb-2">
-              <Wallet className="w-3.5 h-3.5" />
-              <span>พอร์ตการลงทุนของฉัน • เรียลไทม์</span>
-            </div>
-            <div className="flex items-baseline gap-3 flex-wrap">
-              <PriceFlashSpan
-                price={summary.totalValueTHB}
-                className="text-3xl sm:text-4xl font-black text-[#111111] tracking-tight tabular-nums"
-              >
-                {formatCurrency(summary.totalValueTHB, 'THB', 0, 0)}
-              </PriceFlashSpan>
-              {summary.totalCostTHB > 0 && (
-                <span
-                  className={`inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold px-3 py-1 rounded-full tabular-nums ${
-                    isUnrealizedUp
-                      ? 'bg-[#E8FBF0] text-[#009939]'
-                      : 'bg-[#FFF0F2] text-[#E11D48]'
-                  }`}
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-5 items-center">
+          <div className="space-y-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#009939] bg-[#E8FBF0] px-3 py-1 rounded-full mb-2">
+                <Wallet className="w-3.5 h-3.5" />
+                <span>พอร์ตการลงทุนของฉัน • เรียลไทม์</span>
+              </div>
+              <div className="flex items-baseline gap-3 flex-wrap">
+                <PriceFlashSpan
+                  price={summary.totalValueTHB}
+                  className="text-3xl sm:text-4xl font-black text-[#111111] tracking-tight tabular-nums"
                 >
-                  {isUnrealizedUp ? (
-                    <TrendingUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <TrendingDown className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {isUnrealizedUp ? '+' : ''}
-                    {formatCurrency(summary.totalUnrealizedPnlTHB, 'THB', 0, 0)} (
-                    {formatPercent(summary.totalUnrealizedPnlPct)})
+                  {formatCurrency(summary.totalValueTHB, 'THB', 0, 0)}
+                </PriceFlashSpan>
+                {summary.totalCostTHB > 0 && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold px-3 py-1 rounded-full tabular-nums ${
+                      isUnrealizedUp
+                        ? 'bg-[#E8FBF0] text-[#009939]'
+                        : 'bg-[#FFF0F2] text-[#E11D48]'
+                    }`}
+                  >
+                    {isUnrealizedUp ? (
+                      <TrendingUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <TrendingDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isUnrealizedUp ? '+' : ''}
+                      {formatCurrency(summary.totalUnrealizedPnlTHB, 'THB', 0, 0)} (
+                      {formatPercent(summary.totalUnrealizedPnlPct)})
+                    </span>
                   </span>
-                </span>
-              )}
+                )}
+              </div>
+              <div className="text-xs text-[#64748B] font-semibold mt-1">
+                เทียบเท่า ≈ {formatCurrency(summary.totalValueTHB / Math.max(1, usdThbRate), 'USD')} • เรทสด ฿{usdThbRate.toFixed(2)}/USD
+              </div>
             </div>
-            <div className="text-xs text-[#7A8087] font-medium mt-1">
-              เทียบเท่า ≈ {formatCurrency(summary.totalValueTHB / Math.max(1, usdThbRate), 'USD')} • เรทสด ฿{usdThbRate.toFixed(2)}/USD
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => openModal(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#5DF591] hover:bg-[#4BE880] text-[#111111] text-xs sm:text-sm font-extrabold shadow-xs transition cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>อัปโหลดสลิปซื้อขาย (AI อ่านอัตโนมัติ)</span>
+              </motion.button>
+
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => openModal(false)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#111111] hover:bg-[#262626] text-white text-xs sm:text-sm font-bold transition cursor-pointer"
+              >
+                <PlusCircle className="w-4 h-4 text-[#5DF591]" />
+                <span>บันทึกซื้อ/ขายเอง</span>
+              </motion.button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.96 }}
-              onClick={() => openModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#5DF591] hover:bg-[#4BE880] text-[#111111] text-xs sm:text-sm font-extrabold shadow-xs transition cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>อัปโหลดสลิปซื้อขาย (AI อ่านอัตโนมัติ)</span>
-            </motion.button>
+          {/* Interactive SVG Donut Chart inside Hero Card */}
+          {summary.holdings.length > 0 && (() => {
+            const r = 50;
+            const circ = 2 * Math.PI * r;
+            let accPct = 0;
+            return (
+              <div className="rounded-3xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 flex items-center gap-4">
+                <div className="relative w-[132px] h-[132px] shrink-0 flex items-center justify-center">
+                  <svg width="132" height="132" viewBox="0 0 132 132" className="-rotate-90 block">
+                    <circle
+                      cx="66"
+                      cy="66"
+                      r={r}
+                      fill="none"
+                      stroke="var(--kairo-svg-track)"
+                      strokeWidth="16"
+                    />
+                    {summary.holdings.map((h, i) => {
+                      const pct = Math.max(0.5, h.weightPct);
+                      const segLen = (pct / 100) * circ;
+                      const dashArray = `${Math.max(1.5, segLen - 1.5)} ${circ}`;
+                      const dashOffset = -((accPct / 100) * circ);
+                      accPct += pct;
+                      return (
+                        <circle
+                          key={h.assetId}
+                          cx="66"
+                          cy="66"
+                          r={r}
+                          fill="none"
+                          stroke={ALLOCATION_COLORS[i % ALLOCATION_COLORS.length]}
+                          strokeWidth="16"
+                          strokeDasharray={dashArray}
+                          strokeDashoffset={dashOffset}
+                        />
+                      );
+                    })}
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                    <span className="text-lg font-black text-[#111111] tabular-nums leading-none">
+                      {summary.holdings.length}
+                    </span>
+                    <span className="text-[10px] font-bold text-[#64748B] mt-0.5">สินทรัพย์</span>
+                  </div>
+                </div>
 
-            <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.96 }}
-              onClick={() => openModal(false)}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#111111] hover:bg-[#262626] text-white text-xs sm:text-sm font-bold transition cursor-pointer"
-            >
-              <PlusCircle className="w-4 h-4 text-[#5DF591]" />
-              <span>บันทึกซื้อ/ขายเอง</span>
-            </motion.button>
-          </div>
+                <div className="space-y-1.5 min-w-[130px]">
+                  {summary.holdings.slice(0, 5).map((h, i) => (
+                    <div
+                      key={h.assetId}
+                      onClick={() => h.liveAsset && onSelectAsset(h.liveAsset)}
+                      className={`flex items-center justify-between gap-3 text-xs ${
+                        h.liveAsset ? 'cursor-pointer hover:opacity-80' : ''
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-extrabold text-[#111111] truncate">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: ALLOCATION_COLORS[i % ALLOCATION_COLORS.length] }}
+                        />
+                        {h.symbol}
+                      </span>
+                      <span className="font-black text-[#64748B] tabular-nums shrink-0">
+                        {h.weightPct.toFixed(1)}%
+                      </span>
+                    </div>
+                  ))}
+                  {summary.holdings.length > 5 && (
+                    <div className="text-[10px] font-bold text-[#64748B]">
+                      +{summary.holdings.length - 5} รายการอื่น
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* 4 Key Brokerage KPIs */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-2xl bg-[#F6F8FB] border border-[#EAEEF4] p-3.5">
-            <div className="text-[11px] font-bold text-[#7A8087]">เงินลงทุนสุทธิ (Cost Basis)</div>
+            <div className="text-[11px] font-bold text-[#64748B]">เงินลงทุนสุทธิ (Cost Basis)</div>
             <div className="text-lg font-black text-[#111111] mt-0.5 tabular-nums">
               {formatCurrency(summary.totalCostTHB, 'THB', 0, 0)}
             </div>
-            <div className="text-[10px] text-[#6B7280] mt-0.5">
+            <div className="text-[10px] text-[#64748B] mt-0.5">
               ค่าธรรมเนียมสะสม {formatCurrency(summary.totalFeesTHB, 'THB', 0, 0)}
             </div>
           </div>
 
           <div className="rounded-2xl bg-[#F6F8FB] border border-[#EAEEF4] p-3.5">
-            <div className="text-[11px] font-bold text-[#7A8087]">กำไร/ขาดทุนวันนี้ (Today)</div>
+            <div className="text-[11px] font-bold text-[#64748B]">กำไร/ขาดทุนวันนี้ (Today)</div>
             <div
               className={`text-lg font-black mt-0.5 tabular-nums ${
                 isTodayUp ? 'text-[#009939]' : 'text-[#E11D48]'
@@ -453,13 +533,13 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
               {isTodayUp ? '+' : ''}
               {formatCurrency(summary.totalTodayPnlTHB, 'THB', 0, 0)}
             </div>
-            <div className="text-[10px] text-[#6B7280] mt-0.5 tabular-nums">
+            <div className="text-[10px] text-[#64748B] mt-0.5 tabular-nums">
               {formatPercent(summary.totalTodayPnlPct)} จากราคาปิดเมื่อวาน
             </div>
           </div>
 
           <div className="rounded-2xl bg-[#F6F8FB] border border-[#EAEEF4] p-3.5">
-            <div className="text-[11px] font-bold text-[#7A8087]">กำไรที่ขายแล้ว (Realized)</div>
+            <div className="text-[11px] font-bold text-[#64748B]">กำไรที่ขายแล้ว (Realized)</div>
             <div
               className={`text-lg font-black mt-0.5 tabular-nums ${
                 summary.totalRealizedPnlTHB >= 0 ? 'text-[#009939]' : 'text-[#E11D48]'
@@ -468,7 +548,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
               {summary.totalRealizedPnlTHB >= 0 ? '+' : ''}
               {formatCurrency(summary.totalRealizedPnlTHB, 'THB', 0, 0)}
             </div>
-            <div className="text-[10px] text-[#6B7280] mt-0.5">
+            <div className="text-[10px] text-[#64748B] mt-0.5">
               คำนวณแบบ Weighted Avg Cost
             </div>
           </div>
@@ -486,55 +566,127 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
             </div>
           </div>
         </div>
-
-        {/* Allocation Bar */}
-        {summary.holdings.length > 0 && (
-          <div className="space-y-2 pt-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-extrabold text-[#111111] flex items-center gap-1.5">
-                <PieChart className="w-3.5 h-3.5 text-[#00B843]" />
-                <span>สัดส่วนพอร์ต ({summary.holdings.length} สินทรัพย์)</span>
-              </span>
-              <span className="text-[11px] font-bold text-[#6B7280]">
-                🇺🇸 USD {summary.usdExposurePct.toFixed(0)}% • 🇹🇭 THB{' '}
-                {summary.thbExposurePct.toFixed(0)}%
-              </span>
-            </div>
-            <div className="h-3 w-full rounded-full overflow-hidden flex bg-[#F1F5F9]">
-              {summary.holdings.map((h, i) => (
-                <div
-                  key={h.assetId}
-                  style={{
-                    width: `${Math.max(1.5, h.weightPct)}%`,
-                    backgroundColor: ALLOCATION_COLORS[i % ALLOCATION_COLORS.length],
-                  }}
-                  title={`${h.symbol}: ${h.weightPct.toFixed(1)}%`}
-                  className="h-full transition-all duration-500 border-r border-white last:border-r-0"
-                />
-              ))}
-            </div>
-            <div className="flex items-center flex-wrap gap-2">
-              {summary.holdings.slice(0, 7).map((h, i) => (
-                <span
-                  key={h.assetId}
-                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#4D5053]"
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full"
-                    style={{
-                      backgroundColor: ALLOCATION_COLORS[i % ALLOCATION_COLORS.length],
-                    }}
-                  />
-                  <span>{h.symbol}</span>
-                  <span className="text-[#111111] tabular-nums">
-                    {h.weightPct.toFixed(1)}%
-                  </span>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
       </motion.div>
+
+      {/* Graphic Analytics Strip: Return Ranking Bars + Currency/Health Overview */}
+      {summary.holdings.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Left: Visual Performance Ranking Chart */}
+          <div className="lg:col-span-7 rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_14px_rgba(17,17,17,0.025)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <PieChart className="w-4 h-4 text-[#00B843]" />
+                <h3 className="text-xs sm:text-sm font-black text-[#111111]">
+                  กราฟผลตอบแทนรายสินทรัพย์ (P&L %)
+                </h3>
+              </div>
+              <span className="text-[11px] font-bold text-[#64748B]">
+                เรียงจากกำไรสูงสุด
+              </span>
+            </div>
+
+            {(() => {
+              const sorted = [...summary.holdings].sort(
+                (a, b) => b.unrealizedPnlPct - a.unrealizedPnlPct
+              );
+              const maxAbs = Math.max(
+                5,
+                ...sorted.map((h) => Math.abs(h.unrealizedPnlPct))
+              );
+              return (
+                <div className="space-y-2.5">
+                  {sorted.slice(0, 6).map((h) => {
+                    const isUp = h.unrealizedPnlPct >= 0;
+                    const widthPct = Math.max(4, Math.min(100, (Math.abs(h.unrealizedPnlPct) / maxAbs) * 100));
+                    return (
+                      <div
+                        key={h.assetId}
+                        onClick={() => h.liveAsset && onSelectAsset(h.liveAsset)}
+                        className={`space-y-1 ${h.liveAsset ? 'cursor-pointer hover:opacity-85' : ''}`}
+                      >
+                        <div className="flex items-center justify-between text-xs tabular-nums">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-black text-[#111111]">{h.symbol}</span>
+                            <span className="text-[10.5px] font-bold text-[#64748B]">
+                              {formatCurrency(h.marketValueTHB, 'THB', 0, 0)}
+                            </span>
+                          </div>
+                          <span
+                            className={`font-black ${isUp ? 'text-[#009939]' : 'text-[#E11D48]'}`}
+                          >
+                            {isUp ? '+' : ''}
+                            {formatCurrency(h.unrealizedPnlTHB, 'THB', 0, 0)} ({formatPercent(h.unrealizedPnlPct)})
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full rounded-full bg-[#EAEFF5] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${
+                              isUp ? 'bg-[#00C853]' : 'bg-[#EB3B5A]'
+                            }`}
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Right: Currency Exposure & Quick AI Health Gauge */}
+          <div className="lg:col-span-5 rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_14px_rgba(17,17,17,0.025)] flex flex-col justify-between gap-4">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-black text-[#111111]">สัดส่วนสกุลเงินในพอร์ต</span>
+                <span className="font-extrabold text-[#64748B] tabular-nums">
+                  🇺🇸 {summary.usdExposurePct.toFixed(0)}% / 🇹🇭 {summary.thbExposurePct.toFixed(0)}%
+                </span>
+              </div>
+              <div className="h-3.5 w-full rounded-full overflow-hidden flex bg-[#EAEFF5]">
+                <div
+                  className="h-full bg-[#0EA5E9] transition-all duration-500"
+                  style={{ width: `${summary.usdExposurePct}%` }}
+                />
+                <div
+                  className="h-full bg-[#5DF591] transition-all duration-500"
+                  style={{ width: `${summary.thbExposurePct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] font-bold text-[#64748B]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#0EA5E9]" />
+                  สินทรัพย์ USD (สหรัฐฯ / ทอง)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#5DF591]" />
+                  สินทรัพย์ THB (ไทย)
+                </span>
+              </div>
+            </div>
+
+            {healthReport && (
+              <div
+                onClick={() => setActiveSubTab('HEALTH')}
+                className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 flex items-center justify-between gap-3 cursor-pointer hover:border-[#00C853]/50 transition"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <MiniScoreRing score={healthReport.healthScore} size={46} strokeWidth={4} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-[#111111] truncate">
+                      สุขภาพพอร์ต AI: {healthReport.gradeBadge}
+                    </div>
+                    <div className="text-[10.5px] font-medium text-[#64748B] truncate mt-0.5">
+                      หุ้นใหญ่สุด {healthReport.metrics.maxPositionSymbol} ({healthReport.metrics.maxPositionPct}%)
+                    </div>
+                  </div>
+                </div>
+                <ArrowUpRight className="w-4 h-4 text-[#00B843] shrink-0" />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Sub-tabs: Holdings | AI Health & Dividend | Earnings/XD Calendar | Slip Ledger */}
       <div className="flex items-center justify-between gap-2 flex-wrap">

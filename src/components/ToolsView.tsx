@@ -12,14 +12,17 @@ import {
   ArrowUpRight,
   Calendar,
   Coins,
+  BarChart2,
 } from 'lucide-react';
 import { AIAnalysisReport, RawCandle, UniverseAssetItem } from '../types';
 import { AssetLogoAvatar } from './SignalScannerView';
 import {
   formatAssetPrice,
   formatAssetSymbol,
+  formatCurrency,
   formatPercent,
   formatShares,
+  getForexPipSize,
 } from '../utils/format';
 import { apiFetch } from '../engine/apiFetch';
 
@@ -61,14 +64,25 @@ interface DcaResult {
   series: DcaSeriesPoint[];
 }
 
-const COMPARE_COLORS = ['#00B843', '#0EA5E9', '#8B5CF6'];
+const MAX_COMPARE = 8;
+
+const COMPARE_COLORS = [
+  '#00C853',
+  '#38BDF8',
+  '#A855F7',
+  '#F59E0B',
+  '#FB7185',
+  '#14B8A6',
+  '#F97316',
+  '#818CF8',
+];
 
 const COMPARE_PRESETS = [
-  { label: 'NVDA vs AMD', ids: ['NASDAQ:NVDA', 'NASDAQ:AMD'] },
-  { label: 'VOO vs QQQ', ids: ['AMEX:VOO', 'NASDAQ:QQQ'] },
-  { label: 'PTT vs PTTEP', ids: ['SET:PTT', 'SET:PTTEP'] },
-  { label: 'EUR/USD vs GBP/USD vs USD/JPY', ids: ['OANDA:EURUSD', 'OANDA:GBPUSD', 'OANDA:USDJPY'] },
-  { label: 'USD/THB vs EUR/THB', ids: ['FX_IDC:USDTHB', 'FX_IDC:EURTHB'] },
+  { label: 'AI & ชิป (5)', ids: ['NASDAQ:NVDA', 'NASDAQ:AMD', 'NASDAQ:AVGO', 'NYSE:TSM', 'NASDAQ:MSFT'] },
+  { label: 'ETF โลก (4)', ids: ['AMEX:VOO', 'NASDAQ:QQQ', 'AMEX:SCHD', 'AMEX:VTI'] },
+  { label: 'หุ้นไทยหลัก (5)', ids: ['SET:PTT', 'SET:PTTEP', 'SET:KBANK', 'SET:ADVANC', 'SET:AOT'] },
+  { label: 'ทอง + น้ำมัน + BTC + EUR/USD', ids: ['OANDA:XAUUSD', 'TVC:UKOIL', 'CRYPTO:BTCUSD', 'OANDA:EURUSD'] },
+  { label: 'คู่เงิน Forex (4)', ids: ['OANDA:EURUSD', 'OANDA:GBPUSD', 'OANDA:USDJPY', 'FX_IDC:USDTHB'] },
 ];
 
 const DCA_PRESETS = [
@@ -80,17 +94,72 @@ const DCA_PRESETS = [
   { label: 'ทองคำโลก', id: 'OANDA:XAUUSD' },
 ];
 
+const THAI_SHORT_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+
+function formatThaiDateShort(dateStr: string): string {
+  if (!dateStr) return '';
+  const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    const yrBE = (parseInt(m[1], 10) + 543) % 100;
+    const moName = THAI_SHORT_MONTHS[parseInt(m[2], 10) - 1] || m[2];
+    return `${parseInt(m[3], 10)} ${moName} ${String(yrBE).padStart(2, '0')}`;
+  }
+  const mYm = dateStr.match(/^(\d{4})-(\d{2})$/);
+  if (mYm) {
+    const yrBE = (parseInt(mYm[1], 10) + 543) % 100;
+    const moName = THAI_SHORT_MONTHS[parseInt(mYm[2], 10) - 1] || mYm[2];
+    return `${moName} ${String(yrBE).padStart(2, '0')}`;
+  }
+  return dateStr;
+}
+
+function formatThaiDateFull(dateStr: string): string {
+  if (!dateStr) return '';
+  const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    const yrBE = parseInt(m[1], 10) + 543;
+    const moName = THAI_SHORT_MONTHS[parseInt(m[2], 10) - 1] || m[2];
+    return `${parseInt(m[3], 10)} ${moName} ${yrBE}`;
+  }
+  const mYm = dateStr.match(/^(\d{4})-(\d{2})$/);
+  if (mYm) {
+    const yrBE = parseInt(mYm[1], 10) + 543;
+    const moName = THAI_SHORT_MONTHS[parseInt(mYm[2], 10) - 1] || mYm[2];
+    return `${moName} ${yrBE}`;
+  }
+  return dateStr;
+}
+
+function getCutoffDateStr(range: '1M' | '3M' | '6M' | 'YTD' | '1Y' | 'ALL'): string {
+  const now = new Date();
+  if (range === 'ALL') return '1900-01-01';
+  if (range === 'YTD') return `${now.getFullYear()}-01-01`;
+  const d = new Date(now);
+  if (range === '1M') d.setMonth(d.getMonth() - 1);
+  else if (range === '3M') d.setMonth(d.getMonth() - 3);
+  else if (range === '6M') d.setMonth(d.getMonth() - 6);
+  else d.setFullYear(d.getFullYear() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
 export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
   const [subTab, setSubTab] = useState<'COMPARE' | 'DCA'>('COMPARE');
 
-  // ── Stock Compare State ───────────────────────────────────────────────
-  const [compareIds, setCompareIds] = useState<string[]>(['NASDAQ:NVDA', 'NASDAQ:AMD']);
-  const [compareRange, setCompareRange] = useState<'1M' | '3M' | '6M' | '1Y'>('3M');
+  // ── Multi-Asset Compare State (up to 8 assets simultaneously) ──────────
+  const [compareIds, setCompareIds] = useState<string[]>([
+    'NASDAQ:NVDA',
+    'NASDAQ:AMD',
+    'AMEX:VOO',
+    'OANDA:XAUUSD',
+  ]);
+  const [compareRange, setCompareRange] = useState<'1M' | '3M' | '6M' | 'YTD' | '1Y' | 'ALL'>('3M');
   const [compareData, setCompareData] = useState<CompareEntry[]>([]);
   const [loadingCompare, setLoadingCompare] = useState<boolean>(false);
   const [compareSearch, setCompareSearch] = useState<string>('');
   const [compareSuggestions, setCompareSuggestions] = useState<UniverseAssetItem[]>([]);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const compareChartWrapRef = useRef<HTMLDivElement | null>(null);
+  const [compareBoxW, setCompareBoxW] = useState<number>(720);
 
   // ── DCA Simulator State ───────────────────────────────────────────────
   const [dcaId, setDcaId] = useState<string>('AMEX:VOO');
@@ -101,8 +170,25 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
   const [dcaSearch, setDcaSearch] = useState<string>('');
   const [dcaSuggestions, setDcaSuggestions] = useState<UniverseAssetItem[]>([]);
   const [dcaHoverIdx, setDcaHoverIdx] = useState<number | null>(null);
+  const dcaChartWrapRef = useRef<HTMLDivElement | null>(null);
+  const [dcaBoxW, setDcaBoxW] = useState<number>(720);
 
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Observe real container pixel widths for crisp 1:1 non-distorted SVG rendering
+  useEffect(() => {
+    const obs = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const w = Math.floor(e.contentRect.width);
+        if (w < 200) continue;
+        if (e.target === compareChartWrapRef.current) setCompareBoxW(w);
+        if (e.target === dcaChartWrapRef.current) setDcaBoxW(w);
+      }
+    });
+    if (compareChartWrapRef.current) obs.observe(compareChartWrapRef.current);
+    if (dcaChartWrapRef.current) obs.observe(dcaChartWrapRef.current);
+    return () => obs.disconnect();
+  }, [subTab, compareData.length, dcaResult]);
 
   // Fetch Compare Data
   useEffect(() => {
@@ -148,7 +234,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
     };
   }, [subTab, dcaId, dcaYears, dcaMonthly]);
 
-  // Live ticker search helper (used by both Compare & DCA)
+  // Live cross-market ticker search (US, Thai, ETFs, Crypto, Gold, Forex)
   const handleLiveSearch = (
     q: string,
     setter: React.Dispatch<React.SetStateAction<UniverseAssetItem[]>>
@@ -159,49 +245,135 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
       return;
     }
     searchTimerRef.current = setTimeout(() => {
-      apiFetch(`/api/universe/query?q=${encodeURIComponent(q.trim())}&limit=8&includeFx=0`)
+      apiFetch(`/api/universe/query?q=${encodeURIComponent(q.trim())}&limit=10&includeFx=1`)
         .then((r) => (r.ok ? r.json() : null))
         .then((json) => {
-          if (Array.isArray(json?.items)) setter(json.items.slice(0, 6));
+          if (Array.isArray(json?.items)) setter(json.items.slice(0, 8));
         })
         .catch(() => {});
-    }, 120);
+    }, 110);
   };
 
-  // Normalized % return chart calculation for Stock Compare
+  // Date-Aligned Multi-Asset % Return Chart Geometry (1:1 pixel ratio, real DD/MM/YYYY date axis!)
   const compareChart = useMemo(() => {
     if (compareData.length === 0) return null;
-    const barsLimit =
-      compareRange === '1M' ? 22 : compareRange === '3M' ? 65 : compareRange === '6M' ? 130 : 250;
+    const cutoff = getCutoffDateStr(compareRange);
 
-    const slicedSeries = compareData.map((entry) => {
-      const slice = entry.candles.slice(-barsLimit);
-      if (slice.length < 2) return { symbol: entry.item.symbol, points: [] as Array<{ date: string; pct: number }> };
-      const base = slice[0].close || 1;
+    const perAssetMaps = compareData.map((entry) => {
+      const m = new Map<string, number>();
+      const raw = entry.candles.filter((c) => c.dateStr && c.close > 0);
+      const filtered = raw.filter((c) => c.dateStr.slice(0, 10) >= cutoff);
+      const source = filtered.length >= 2 ? filtered : raw.slice(-22);
+      for (const c of source) {
+        m.set(c.dateStr.slice(0, 10), c.close);
+      }
+      return { entry, map: m, dates: Array.from(m.keys()).sort() };
+    });
+
+    const dateSet = new Set<string>();
+    for (const a of perAssetMaps) {
+      for (const d of a.dates) dateSet.add(d);
+    }
+    const allDates = Array.from(dateSet).sort();
+    if (allDates.length < 2) return null;
+
+    const alignedSeries = perAssetMaps
+      .map(({ entry, map, dates }, idx) => {
+        if (dates.length < 2) return null;
+        // Forward-fill missing dates (cross-market holidays) safely relative to each asset's first close in window
+        let lastPx = map.get(dates[0]) || entry.item.price || 1;
+        let started = false;
+        let basePx = 0;
+
+        const points = allDates.map((dt) => {
+          const exact = map.get(dt);
+          if (exact !== undefined && exact > 0) {
+            if (!started) {
+              started = true;
+              basePx = exact;
+            }
+            lastPx = exact;
+          }
+          const curPx = started ? lastPx : basePx || map.get(dates[0]) || 1;
+          const refBase = basePx || curPx || 1;
+          const pct = Number((((curPx - refBase) / refBase) * 100).toFixed(2));
+          return { date: dt, price: curPx, pct };
+        });
+
+        const finalPct = points[points.length - 1]?.pct ?? 0;
+        return {
+          id: entry.item.id,
+          symbol: formatAssetSymbol(entry.item.symbol, entry.item.category),
+          name: entry.item.name,
+          item: entry.item,
+          color: COMPARE_COLORS[idx % COMPARE_COLORS.length],
+          points,
+          finalPct,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    if (alignedSeries.length === 0) return null;
+
+    const allPcts = alignedSeries.flatMap((s) => s.points.map((p) => p.pct));
+    const rawMinY = Math.min(...allPcts, 0);
+    const rawMaxY = Math.max(...allPcts, 0);
+    const pad = Math.max(2, (rawMaxY - rawMinY) * 0.14);
+    const minY = rawMinY - pad;
+    const maxY = rawMaxY + pad;
+
+    const chartH = 290;
+    const padL = 8;
+    const padR = 54;
+    const padT = 18;
+    const padB = 34;
+    const plotW = Math.max(160, compareBoxW - padL - padR);
+    const plotH = chartH - padT - padB;
+    const spanY = Math.max(1e-6, maxY - minY);
+
+    const toX = (i: number) =>
+      padL + (i / Math.max(1, allDates.length - 1)) * plotW;
+    const toY = (v: number) =>
+      padT + ((maxY - v) / spanY) * plotH;
+
+    const yGrid = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+      const val = maxY - t * spanY;
+      return { y: toY(val), val };
+    });
+
+    const zeroY = toY(0);
+    const xLabelCount = Math.min(5, allDates.length);
+    const xTicks = Array.from({ length: xLabelCount }, (_, k) => {
+      const i = Math.round((k / Math.max(1, xLabelCount - 1)) * (allDates.length - 1));
       return {
-        symbol: entry.item.symbol,
-        points: slice.map((c) => ({
-          date: c.dateStr,
-          pct: Number((((c.close - base) / base) * 100).toFixed(2)),
-        })),
+        idx: i,
+        x: toX(i),
+        label: formatThaiDateShort(allDates[i]),
       };
     });
 
-    const maxLen = Math.max(...slicedSeries.map((s) => s.points.length), 0);
-    if (maxLen < 2) return null;
-
-    const allPcts = slicedSeries.flatMap((s) => s.points.map((p) => p.pct));
-    const minY = Math.min(...allPcts, 0);
-    const maxY = Math.max(...allPcts, 0);
-    const pad = Math.max(2, (maxY - minY) * 0.12);
+    const ranked = [...alignedSeries].sort((a, b) => b.finalPct - a.finalPct);
 
     return {
-      series: slicedSeries,
-      maxLen,
-      minY: minY - pad,
-      maxY: maxY + pad,
+      dates: allDates,
+      startLabel: formatThaiDateFull(allDates[0]),
+      endLabel: formatThaiDateFull(allDates[allDates.length - 1]),
+      series: alignedSeries,
+      ranked,
+      chartH,
+      padL,
+      padR,
+      padT,
+      padB,
+      plotW,
+      plotH,
+      zeroY,
+      yGrid,
+      xTicks,
+      toX,
+      toY,
     };
-  }, [compareData, compareRange]);
+  }, [compareData, compareRange, compareBoxW]);
 
   const topScoreId = useMemo(() => {
     if (compareData.length < 2) return null;
@@ -218,15 +390,15 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
   }, [compareData]);
 
   return (
-    <div className="space-y-4 pb-12">
-      {/* Clean Header + 2-Pill Mode Switcher */}
+    <div className="space-y-4 pb-14">
+      {/* Header + 2-Pill Mode Switcher */}
       <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_12px_rgba(17,17,17,0.03)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-lg font-black text-[#111111] tracking-tight">
-            เครื่องมือช่วยตัดสินใจลงทุน
+            เครื่องมือเปรียบเทียบ & จำลองลงทุน
           </h2>
-          <p className="text-xs text-[#6B7280] mt-0.5">
-            เปรียบเทียบหุ้นแบบตัวต่อตัว และจำลองออม DCA จากกราฟราคาจริงย้อนหลัง
+          <p className="text-xs text-[#64748B] mt-0.5">
+            เปรียบเทียบผลตอบแทนและ AI Score พร้อมกันได้สูงสุด {MAX_COMPARE} สินทรัพย์ (หุ้น, ETF, ทอง, คริปโต, Forex)
           </p>
         </div>
 
@@ -237,11 +409,11 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
               subTab === 'COMPARE'
                 ? 'bg-[#111111] text-white shadow-xs'
-                : 'text-[#6B7280] hover:text-[#111111]'
+                : 'text-[#64748B] hover:text-[#111111]'
             }`}
           >
             <Scale className="w-3.5 h-3.5" />
-            <span>เปรียบเทียบหุ้น</span>
+            <span>เปรียบเทียบหลายสินทรัพย์</span>
           </button>
           <button
             type="button"
@@ -249,7 +421,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
               subTab === 'DCA'
                 ? 'bg-[#111111] text-white shadow-xs'
-                : 'text-[#6B7280] hover:text-[#111111]'
+                : 'text-[#64748B] hover:text-[#111111]'
             }`}
           >
             <TrendingUp className="w-3.5 h-3.5" />
@@ -259,7 +431,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
       </div>
 
       {/* ════════════════════════════════════════════════════════════════ */}
-      {/* TAB 1: STOCK COMPARE (2–3 ASSETS)                               */}
+      {/* TAB 1: MULTI-ASSET COMPARE (UP TO 8 ASSETS SIMULTANEOUSLY)       */}
       {/* ════════════════════════════════════════════════════════════════ */}
       {subTab === 'COMPARE' && (
         <div className="space-y-4">
@@ -267,27 +439,35 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
           <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 space-y-3 shadow-[0_2px_12px_rgba(17,17,17,0.02)]">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] font-bold text-[#7A8087]">คู่ยอดนิยม:</span>
+                <span className="text-[11px] font-bold text-[#64748B]">ชุดเทียบยอดนิยม:</span>
                 {COMPARE_PRESETS.map((p) => (
                   <button
                     key={p.label}
                     type="button"
-                    onClick={() => setCompareIds(p.ids)}
-                    className="px-2.5 py-1 rounded-full bg-[#F6F8FB] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[11px] font-bold text-[#4D5053] cursor-pointer transition-colors"
+                    onClick={() => {
+                      setCompareIds(p.ids);
+                      setHoverIdx(null);
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-[#F6F8FB] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[11px] font-bold text-[#475569] cursor-pointer transition-colors"
                   >
                     {p.label}
                   </button>
                 ))}
               </div>
-              <span className="text-[11px] font-bold text-[#8C939D]">
-                เลือกได้สูงสุด 3 ตัว ({compareIds.length}/3)
+              <span className="text-[11px] font-extrabold text-[#64748B] tabular-nums">
+                เลือกได้สูงสุด {MAX_COMPARE} รายการ ({compareIds.length}/{MAX_COMPARE})
               </span>
             </div>
 
             {/* Selected Pills + Add Search */}
             <div className="flex items-center gap-2 flex-wrap">
               {compareIds.map((id, idx) => {
-                const sym = id.includes(':') ? id.split(':')[1] : id;
+                const entry = compareData.find((d) => d.item.id === id);
+                const sym = entry
+                  ? formatAssetSymbol(entry.item.symbol, entry.item.category)
+                  : id.includes(':')
+                  ? id.split(':')[1]
+                  : id;
                 return (
                   <span
                     key={id}
@@ -302,7 +482,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                       <button
                         type="button"
                         onClick={() => setCompareIds((prev) => prev.filter((x) => x !== id))}
-                        className="text-[#8C939D] hover:text-[#E11D48] cursor-pointer"
+                        className="text-[#64748B] hover:text-[#E11D48] cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -311,9 +491,9 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                 );
               })}
 
-              {compareIds.length < 3 && (
-                <div className="relative flex-1 min-w-[200px] max-w-xs">
-                  <Search className="w-3.5 h-3.5 text-[#8C939D] absolute left-3 top-1/2 -translate-y-1/2" />
+              {compareIds.length < MAX_COMPARE && (
+                <div className="relative flex-1 min-w-[220px] max-w-sm">
+                  <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={compareSearch}
@@ -321,31 +501,45 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                       setCompareSearch(e.target.value);
                       handleLiveSearch(e.target.value, setCompareSuggestions);
                     }}
-                    placeholder="เพิ่มหุ้นเทียบ เช่น TSLA, PTT, SCHD..."
-                    className="w-full pl-8 pr-3 py-1.5 rounded-full bg-[#F6F8FB] border border-[#E2E7EE] text-xs font-semibold text-[#111111] placeholder-[#9AA1AB]"
+                    placeholder="เพิ่มหุ้น, ETF, ทอง, BTC, EURUSD..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-full bg-[#F6F8FB] border border-[#E2E7EE] text-xs font-semibold text-[#111111] placeholder:text-[#94A3B8]"
                   />
                   {compareSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-2xl bg-white border border-[#E2E7EE] shadow-lg overflow-hidden">
-                      {compareSuggestions.map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => {
-                            if (!compareIds.includes(s.id) && compareIds.length < 3) {
-                              setCompareIds((prev) => [...prev, s.id]);
-                            }
-                            setCompareSearch('');
-                            setCompareSuggestions([]);
-                          }}
-                          className="w-full px-3.5 py-2 text-left hover:bg-[#F6F8FB] flex items-center justify-between gap-2 text-xs cursor-pointer"
-                        >
-                          <div className="truncate">
-                            <span className="font-extrabold text-[#111111]">{s.symbol}</span>
-                            <span className="text-[#6B7280] ml-1.5">{s.name}</span>
-                          </div>
-                          <Plus className="w-3.5 h-3.5 text-[#00A83E] shrink-0" />
-                        </button>
-                      ))}
+                    <div className="absolute left-0 right-0 top-full mt-1.5 z-40 rounded-2xl bg-white border border-[#E2E7EE] shadow-xl overflow-hidden max-h-72 overflow-y-auto divide-y divide-[#F1F5F9]">
+                      {compareSuggestions.map((s) => {
+                        const already = compareIds.includes(s.id);
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            disabled={already}
+                            onClick={() => {
+                              if (!already && compareIds.length < MAX_COMPARE) {
+                                setCompareIds((prev) => [...prev, s.id]);
+                              }
+                              setCompareSearch('');
+                              setCompareSuggestions([]);
+                            }}
+                            className="w-full px-3.5 py-2 text-left hover:bg-[#F6F8FB] disabled:opacity-45 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <AssetLogoAvatar asset={s} />
+                              <div className="min-w-0">
+                                <div className="font-extrabold text-[#111111] truncate">
+                                  {formatAssetSymbol(s.symbol, s.category)}
+                                </div>
+                                <div className="text-[10.5px] text-[#64748B] truncate">{s.name}</div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                              <span className="font-extrabold text-[#111111]">
+                                {formatAssetPrice(s.price, s)}
+                              </span>
+                              <Plus className="w-3.5 h-3.5 text-[#00A83E]" />
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -354,34 +548,43 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
           </div>
 
           {loadingCompare && compareData.length === 0 ? (
-            <div className="rounded-3xl bg-white border border-[#EAEEF4] py-16 flex items-center justify-center gap-2 text-xs text-[#6B7280]">
+            <div className="rounded-3xl bg-white border border-[#EAEEF4] py-16 flex items-center justify-center gap-2 text-xs text-[#64748B]">
               <Loader2 className="w-4 h-4 animate-spin text-[#00B843]" />
-              <span>กำลังดึงกราฟจริงและให้ AI วิเคราะห์เปรียบเทียบ...</span>
+              <span>กำลังดึงข้อมูลกราฟจริงและวิเคราะห์เปรียบเทียบ...</span>
             </div>
           ) : (
             <>
-              {/* Normalized % Return Comparison Chart */}
+              {/* True 1:1 Date-Aligned Interactive Normalized % Return Chart */}
               {compareChart && (
-                <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_12px_rgba(17,17,17,0.02)]">
-                  <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+                <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_12px_rgba(17,17,17,0.02)] space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div>
-                      <div className="text-sm font-black text-[#111111]">
-                        เทียบผลตอบแทนสะสม (%)
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-sm sm:text-base font-black text-[#111111]">
+                          กราฟเทียบผลตอบแทนสะสม (%)
+                        </h3>
+                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#F4F6FA] text-[#475569] tabular-nums">
+                          {compareChart.startLabel} – {compareChart.endLabel}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-[#7A8087]">
-                        ชี้บนกราฟเพื่อดูผลตอบแทนเทียบกันในแต่ละวัน
-                      </div>
+                      <p className="text-[11px] text-[#64748B] mt-0.5">
+                        เลื่อนเมาส์หรือแตะบนกราฟเพื่อดูผลตอบแทนเทียบกัน ณ วันนั้น ({compareChart.dates.length} วันทำการ)
+                      </p>
                     </div>
+
                     <div className="inline-flex bg-[#F3F5F8] p-0.5 rounded-full">
-                      {(['1M', '3M', '6M', '1Y'] as const).map((r) => (
+                      {(['1M', '3M', '6M', 'YTD', '1Y', 'ALL'] as const).map((r) => (
                         <button
                           key={r}
                           type="button"
-                          onClick={() => setCompareRange(r)}
+                          onClick={() => {
+                            setCompareRange(r);
+                            setHoverIdx(null);
+                          }}
                           className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer transition-colors ${
                             compareRange === r
                               ? 'bg-[#111111] text-white'
-                              : 'text-[#6B7280] hover:text-[#111111]'
+                              : 'text-[#64748B] hover:text-[#111111]'
                           }`}
                         >
                           {r}
@@ -390,118 +593,251 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                     </div>
                   </div>
 
-                  {/* Legend / Hover Readout */}
-                  <div className="flex items-center gap-3 flex-wrap mb-2 text-xs">
-                    {compareChart.series.map((s, idx) => {
-                      const pt =
-                        hoverIdx !== null && s.points[hoverIdx]
-                          ? s.points[hoverIdx]
-                          : s.points[s.points.length - 1];
+                  {/* Interactive Legend Readout (Updates Live on Crosshair Move!) */}
+                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-3.5 py-2.5 flex items-center gap-3 flex-wrap text-xs">
+                    {compareChart.series.map((s) => {
+                      const idx =
+                        hoverIdx !== null
+                          ? Math.min(compareChart.dates.length - 1, Math.max(0, hoverIdx))
+                          : s.points.length - 1;
+                      const pt = s.points[idx];
                       return (
-                        <div key={s.symbol} className="inline-flex items-center gap-1.5 font-extrabold">
+                        <div key={s.id} className="inline-flex items-center gap-1.5 font-extrabold">
                           <span
-                            className="w-2.5 h-2.5 rounded-full"
-                            style={{ backgroundColor: COMPARE_COLORS[idx % COMPARE_COLORS.length] }}
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: s.color }}
                           />
                           <span className="text-[#111111]">{s.symbol}</span>
                           {pt && (
-                            <span
-                              className={`tabular-nums ${
-                                pt.pct >= 0 ? 'text-[#00A83E]' : 'text-[#E11D48]'
-                              }`}
-                            >
-                              {formatPercent(pt.pct)}
-                            </span>
+                            <>
+                              <span className="text-[11px] font-bold text-[#64748B] tabular-nums">
+                                ({formatAssetPrice(pt.price, s.item)})
+                              </span>
+                              <span
+                                className={`tabular-nums ${
+                                  pt.pct >= 0 ? 'text-[#00A83E]' : 'text-[#E11D48]'
+                                }`}
+                              >
+                                {formatPercent(pt.pct)}
+                              </span>
+                            </>
                           )}
                         </div>
                       );
                     })}
-                    {hoverIdx !== null && compareChart.series[0]?.points[hoverIdx] && (
-                      <span className="text-[11px] font-semibold text-[#8C939D] ml-auto">
-                        วันที่ {compareChart.series[0].points[hoverIdx].date}
-                      </span>
-                    )}
+                    <span className="text-[11px] font-extrabold text-[#111111] ml-auto tabular-nums">
+                      {hoverIdx !== null && compareChart.dates[hoverIdx]
+                        ? `วันที่ ${formatThaiDateFull(compareChart.dates[hoverIdx])}`
+                        : `ล่าสุด ${compareChart.endLabel}`}
+                    </span>
                   </div>
 
-                  <div className="w-full h-52 sm:h-60 relative">
+                  {/* Crisp 1:1 SVG Chart Canvas */}
+                  <div
+                    ref={compareChartWrapRef}
+                    className="relative w-full select-none cursor-crosshair touch-none"
+                    style={{ height: `${compareChart.chartH}px` }}
+                    onMouseLeave={() => setHoverIdx(null)}
+                    onMouseMove={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const relX = e.clientX - rect.left - compareChart.padL;
+                      const ratio = Math.max(0, Math.min(1, relX / Math.max(1, compareChart.plotW)));
+                      setHoverIdx(Math.round(ratio * (compareChart.dates.length - 1)));
+                    }}
+                    onTouchMove={(e) => {
+                      const t = e.touches[0];
+                      if (!t) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const relX = t.clientX - rect.left - compareChart.padL;
+                      const ratio = Math.max(0, Math.min(1, relX / Math.max(1, compareChart.plotW)));
+                      setHoverIdx(Math.round(ratio * (compareChart.dates.length - 1)));
+                    }}
+                    onTouchEnd={() => setHoverIdx(null)}
+                  >
                     <svg
-                      viewBox="0 0 600 200"
-                      preserveAspectRatio="none"
-                      className="w-full h-full overflow-visible"
-                      onMouseLeave={() => setHoverIdx(null)}
-                      onMouseMove={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                        setHoverIdx(Math.round(ratio * (compareChart.maxLen - 1)));
-                      }}
+                      width={compareBoxW}
+                      height={compareChart.chartH}
+                      viewBox={`0 0 ${compareBoxW} ${compareChart.chartH}`}
+                      className="block overflow-visible"
                     >
-                      {/* Zero baseline */}
-                      {(() => {
-                        const y0 =
-                          200 -
-                          ((0 - compareChart.minY) / Math.max(1e-6, compareChart.maxY - compareChart.minY)) *
-                            180 -
-                          10;
-                        return (
+                      {/* Horizontal % Gridlines + Right Labels */}
+                      {compareChart.yGrid.map((g, gi) => (
+                        <g key={gi}>
                           <line
-                            x1="0"
-                            y1={y0}
-                            x2="600"
-                            y2={y0}
-                            stroke="#CBD5E1"
-                            strokeDasharray="4 4"
+                            x1={compareChart.padL}
+                            y1={g.y}
+                            x2={compareChart.padL + compareChart.plotW}
+                            y2={g.y}
+                            stroke="var(--kairo-svg-grid-fx)"
                             strokeWidth="1"
                           />
-                        );
-                      })()}
+                          <text
+                            x={compareChart.padL + compareChart.plotW + 6}
+                            y={g.y + 3.5}
+                            fontSize="10.5"
+                            fontWeight="700"
+                            fill="var(--kairo-svg-text-muted)"
+                            className="tabular-nums"
+                          >
+                            {g.val >= 0 ? `+${g.val.toFixed(0)}%` : `${g.val.toFixed(0)}%`}
+                          </text>
+                        </g>
+                      ))}
 
-                      {compareChart.series.map((s, idx) => {
-                        if (s.points.length < 2) return null;
-                        const span = Math.max(1e-6, compareChart.maxY - compareChart.minY);
+                      {/* Zero % Baseline */}
+                      {compareChart.zeroY >= compareChart.padT &&
+                        compareChart.zeroY <= compareChart.padT + compareChart.plotH && (
+                          <line
+                            x1={compareChart.padL}
+                            y1={compareChart.zeroY}
+                            x2={compareChart.padL + compareChart.plotW}
+                            y2={compareChart.zeroY}
+                            stroke="var(--kairo-svg-crosshair)"
+                            strokeDasharray="4 4"
+                            strokeWidth="1.2"
+                          />
+                        )}
+
+                      {/* Asset Curves + End Dots */}
+                      {compareChart.series.map((s) => {
                         const dPath = s.points
                           .map((p, i) => {
-                            const x = (i / Math.max(1, s.points.length - 1)) * 600;
-                            const y = 200 - ((p.pct - compareChart.minY) / span) * 180 - 10;
+                            const x = compareChart.toX(i);
+                            const y = compareChart.toY(p.pct);
                             return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
                           })
                           .join(' ');
+                        const activeI =
+                          hoverIdx !== null
+                            ? Math.min(s.points.length - 1, Math.max(0, hoverIdx))
+                            : s.points.length - 1;
+                        const dotPt = s.points[activeI];
                         return (
-                          <path
-                            key={s.symbol}
-                            d={dPath}
-                            fill="none"
-                            stroke={COMPARE_COLORS[idx % COMPARE_COLORS.length]}
-                            strokeWidth="2.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
+                          <g key={s.id}>
+                            <path
+                              d={dPath}
+                              fill="none"
+                              stroke={s.color}
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            {dotPt && (
+                              <circle
+                                cx={compareChart.toX(activeI)}
+                                cy={compareChart.toY(dotPt.pct)}
+                                r={hoverIdx !== null ? 4.8 : 3.8}
+                                fill={s.color}
+                                stroke="var(--kairo-svg-stroke-white)"
+                                strokeWidth="2"
+                              />
+                            )}
+                          </g>
                         );
                       })}
 
+                      {/* Interactive Vertical Crosshair */}
                       {hoverIdx !== null && (
                         <line
-                          x1={(hoverIdx / Math.max(1, compareChart.maxLen - 1)) * 600}
-                          y1="5"
-                          x2={(hoverIdx / Math.max(1, compareChart.maxLen - 1)) * 600}
-                          y2="195"
-                          stroke="#94A3B8"
+                          x1={compareChart.toX(hoverIdx)}
+                          y1={compareChart.padT}
+                          x2={compareChart.toX(hoverIdx)}
+                          y2={compareChart.padT + compareChart.plotH}
+                          stroke="var(--kairo-svg-crosshair)"
                           strokeDasharray="3 3"
-                          strokeWidth="1"
+                          strokeWidth="1.2"
                         />
                       )}
+
+                      {/* X-Axis Real Thai Dates (dd MMM yy) */}
+                      {compareChart.xTicks.map((tk) => (
+                        <text
+                          key={tk.idx}
+                          x={tk.x}
+                          y={compareChart.chartH - 8}
+                          textAnchor={
+                            tk.idx === 0
+                              ? 'start'
+                              : tk.idx >= compareChart.dates.length - 2
+                              ? 'end'
+                              : 'middle'
+                          }
+                          fontSize="10.5"
+                          fontWeight="700"
+                          fill="var(--kairo-svg-text-muted)"
+                        >
+                          {tk.label}
+                        </text>
+                      ))}
                     </svg>
                   </div>
                 </div>
               )}
 
-              {/* Side-by-Side Comparison Cards */}
+              {/* Visual Return Ranking Leaderboard Bar Chart */}
+              {compareChart && compareChart.ranked.length >= 2 && (
+                <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_12px_rgba(17,17,17,0.02)] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BarChart2 className="w-4 h-4 text-[#00B843]" />
+                      <h3 className="text-xs sm:text-sm font-black text-[#111111]">
+                        อันดับผลตอบแทนในช่วง {compareRange} ({compareChart.startLabel} – {compareChart.endLabel})
+                      </h3>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+                    {(() => {
+                      const maxAbs = Math.max(
+                        2,
+                        ...compareChart.ranked.map((r) => Math.abs(r.finalPct))
+                      );
+                      return compareChart.ranked.map((r, rankIdx) => {
+                        const isUp = r.finalPct >= 0;
+                        const barW = Math.max(5, Math.min(100, (Math.abs(r.finalPct) / maxAbs) * 100));
+                        return (
+                          <div key={r.id} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs tabular-nums">
+                              <div className="flex items-center gap-1.5 font-extrabold text-[#111111] truncate">
+                                <span className="text-[10.5px] font-black text-[#64748B] w-4">
+                                  #{rankIdx + 1}
+                                </span>
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: r.color }}
+                                />
+                                <span>{r.symbol}</span>
+                              </div>
+                              <span
+                                className={`font-black ${isUp ? 'text-[#009939]' : 'text-[#E11D48]'}`}
+                              >
+                                {formatPercent(r.finalPct)}
+                              </span>
+                            </div>
+                            <div className="h-2 w-full rounded-full bg-[#EAEFF5] overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all duration-500"
+                                style={{
+                                  width: `${barW}%`,
+                                  backgroundColor: r.color,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              )}
+
+              {/* Side-by-Side Responsive Multi-Asset Cards */}
               <div
                 className={`grid gap-3 ${
                   compareData.length === 1
                     ? 'grid-cols-1 max-w-md'
                     : compareData.length === 2
                     ? 'grid-cols-1 md:grid-cols-2'
-                    : 'grid-cols-1 md:grid-cols-3'
+                    : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
                 }`}
               >
                 {compareData.map((entry, idx) => {
@@ -513,6 +849,10 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                       ? ((item.targetPrice1Y - item.price) / item.price) * 100
                       : null;
                   const score = aiReport?.convictionScore ?? item.signal.score;
+                  const isFxOrCommodity =
+                    item.category === 'FOREX' ||
+                    item.category === 'CRYPTO' ||
+                    item.category === 'GOLD';
 
                   return (
                     <motion.div
@@ -531,14 +871,14 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span
-                                  className="w-2 h-2 rounded-full shrink-0"
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
                                   style={{ backgroundColor: COMPARE_COLORS[idx % COMPARE_COLORS.length] }}
                                 />
                                 <span className="font-black text-base text-[#111111]">
                                   {formatAssetSymbol(item.symbol, item.category)}
                                 </span>
                               </div>
-                              <div className="text-[11px] text-[#6B7280] truncate">{item.name}</div>
+                              <div className="text-[11px] text-[#64748B] truncate">{item.name}</div>
                             </div>
                           </div>
                           {isWinner && (
@@ -563,7 +903,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                           </span>
                         </div>
 
-                        {/* Python AI Conviction + 4 Pillars */}
+                        {/* AI Conviction + 4 Pillars */}
                         <div className="rounded-2xl bg-[#F6F8FB] p-3 space-y-2">
                           <div className="flex items-center justify-between text-xs">
                             <span className="font-extrabold text-[#111111] inline-flex items-center gap-1">
@@ -579,11 +919,11 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                               {[
                                 { l: 'กราฟ', v: aiReport.factorScores.technical },
                                 { l: 'โมเมนตัม', v: aiReport.factorScores.momentum },
-                                { l: 'พื้นฐาน', v: aiReport.factorScores.fundamental },
+                                { l: item.category === 'FOREX' ? 'Carry/ดอกเบี้ย' : 'พื้นฐาน', v: aiReport.factorScores.fundamental },
                                 { l: 'ข่าว/สถาบัน', v: aiReport.factorScores.sentiment },
                               ].map((f) => (
                                 <div key={f.l}>
-                                  <div className="flex justify-between font-bold text-[#4D5053]">
+                                  <div className="flex justify-between font-bold text-[#64748B]">
                                     <span>{f.l}</span>
                                     <span className="text-[#111111] tabular-nums">{f.v}</span>
                                   </div>
@@ -601,32 +941,69 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                           )}
                         </div>
 
-                        {/* Key Metrics Table */}
+                        {/* Key Metrics Table tailored cleanly by asset class */}
                         <div className="divide-y divide-[#F1F4F8] text-xs">
+                          {isFxOrCommodity ? (
+                            <>
+                              <div className="py-1.5 flex justify-between">
+                                <span className="text-[#64748B]">แนวโน้มหลัก</span>
+                                <span className="font-extrabold text-[#111111] truncate max-w-[160px]">
+                                  {item.signal.trendThai}
+                                </span>
+                              </div>
+                              <div className="py-1.5 flex justify-between">
+                                <span className="text-[#64748B]">
+                                  {item.category === 'FOREX' ? 'ความผันผวน (ATR Pips)' : 'ความผันผวน (ATR)'}
+                                </span>
+                                <span className="font-extrabold text-[#111111] tabular-nums">
+                                  {item.category === 'FOREX'
+                                    ? `~${Math.round(
+                                        (item.signal.atr14 || 0) /
+                                          Math.max(0.00001, getForexPipSize(item.symbol))
+                                      )} pips/วัน`
+                                    : formatAssetPrice(item.signal.atr14 || 0, item)}
+                                </span>
+                              </div>
+                              <div className="py-1.5 flex justify-between">
+                                <span className="text-[#64748B]">กรอบ 52 สัปดาห์</span>
+                                <span className="font-extrabold text-[#111111] tabular-nums">
+                                  {item.low52w && item.high52w
+                                    ? `${formatAssetPrice(item.low52w, item)} – ${formatAssetPrice(
+                                        item.high52w,
+                                        item
+                                      )}`
+                                    : '-'}
+                                </span>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="py-1.5 flex justify-between">
+                                <span className="text-[#64748B]">P/E Ratio</span>
+                                <span className="font-extrabold text-[#111111] tabular-nums">
+                                  {item.peRatio ? `${item.peRatio.toFixed(1)}x` : '-'}
+                                </span>
+                              </div>
+                              <div className="py-1.5 flex justify-between">
+                                <span className="text-[#64748B]">เงินปันผล (Yield)</span>
+                                <span className="font-extrabold text-[#111111] tabular-nums">
+                                  {item.divYield ? `${item.divYield.toFixed(2)}%` : '-'}
+                                </span>
+                              </div>
+                              <div className="py-1.5 flex justify-between">
+                                <span className="text-[#64748B]">เป้านักวิเคราะห์ 1 ปี</span>
+                                <span
+                                  className={`font-extrabold tabular-nums ${
+                                    upside !== null && upside >= 0 ? 'text-[#00A83E]' : 'text-[#64748B]'
+                                  }`}
+                                >
+                                  {upside !== null ? `${upside >= 0 ? '+' : ''}${upside.toFixed(1)}%` : '-'}
+                                </span>
+                              </div>
+                            </>
+                          )}
                           <div className="py-1.5 flex justify-between">
-                            <span className="text-[#6B7280]">P/E Ratio</span>
-                            <span className="font-extrabold text-[#111111] tabular-nums">
-                              {item.peRatio ? `${item.peRatio.toFixed(1)}x` : '-'}
-                            </span>
-                          </div>
-                          <div className="py-1.5 flex justify-between">
-                            <span className="text-[#6B7280]">เงินปันผล (Yield)</span>
-                            <span className="font-extrabold text-[#111111] tabular-nums">
-                              {item.divYield ? `${item.divYield.toFixed(2)}%` : '-'}
-                            </span>
-                          </div>
-                          <div className="py-1.5 flex justify-between">
-                            <span className="text-[#6B7280]">เป้านักวิเคราะห์ 1 ปี</span>
-                            <span
-                              className={`font-extrabold tabular-nums ${
-                                upside !== null && upside >= 0 ? 'text-[#00A83E]' : 'text-[#6B7280]'
-                              }`}
-                            >
-                              {upside !== null ? `${upside >= 0 ? '+' : ''}${upside.toFixed(1)}%` : '-'}
-                            </span>
-                          </div>
-                          <div className="py-1.5 flex justify-between">
-                            <span className="text-[#6B7280]">RSI(14) • R:R</span>
+                            <span className="text-[#64748B]">RSI(14) • R:R</span>
                             <span className="font-extrabold text-[#111111] tabular-nums">
                               {item.signal.rsi14} • {item.signal.riskReward}x
                             </span>
@@ -658,7 +1035,6 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
         <div className="space-y-4">
           {/* DCA Controls Card */}
           <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 space-y-4 shadow-[0_2px_12px_rgba(17,17,17,0.02)]">
-            {/* Presets + Search */}
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-1.5 flex-wrap">
                 {DCA_PRESETS.map((p) => (
@@ -669,7 +1045,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                     className={`px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer transition-all ${
                       dcaId === p.id
                         ? 'bg-[#5DF591] text-[#111111]'
-                        : 'bg-[#F6F8FB] hover:bg-[#EAEFF5] text-[#4D5053] border border-[#E5EAF0]'
+                        : 'bg-[#F6F8FB] hover:bg-[#EAEFF5] text-[#475569] border border-[#E5EAF0]'
                     }`}
                   >
                     {p.label}
@@ -678,7 +1054,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
               </div>
 
               <div className="relative min-w-[200px] flex-1 max-w-xs">
-                <Search className="w-3.5 h-3.5 text-[#8C939D] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={dcaSearch}
@@ -686,11 +1062,11 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                     setDcaSearch(e.target.value);
                     handleLiveSearch(e.target.value, setDcaSuggestions);
                   }}
-                  placeholder="ค้นหาหุ้น/ETF ที่อยากลองออม..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-full bg-[#F6F8FB] border border-[#E2E7EE] text-xs font-semibold text-[#111111] placeholder-[#9AA1AB]"
+                  placeholder="ค้นหาหุ้น/ETF/ทองที่อยากลองออม..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-full bg-[#F6F8FB] border border-[#E2E7EE] text-xs font-semibold text-[#111111] placeholder:text-[#94A3B8]"
                 />
                 {dcaSuggestions.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-2xl bg-white border border-[#E2E7EE] shadow-lg overflow-hidden">
+                  <div className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-2xl bg-white border border-[#E2E7EE] shadow-lg overflow-hidden divide-y divide-[#F1F5F9]">
                     {dcaSuggestions.map((s) => (
                       <button
                         key={s.id}
@@ -704,7 +1080,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                       >
                         <div className="truncate">
                           <span className="font-extrabold text-[#111111]">{s.symbol}</span>
-                          <span className="text-[#6B7280] ml-1.5">{s.name}</span>
+                          <span className="text-[#64748B] ml-1.5">{s.name}</span>
                         </div>
                         <span className="text-[10px] font-bold text-[#00A83E]">เลือก</span>
                       </button>
@@ -714,10 +1090,9 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
               </div>
             </div>
 
-            {/* Budget & Duration */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#F1F4F8]">
               <div>
-                <label className="text-[11px] font-bold text-[#6B7280] flex items-center gap-1 mb-1.5">
+                <label className="text-[11px] font-bold text-[#64748B] flex items-center gap-1 mb-1.5">
                   <Coins className="w-3.5 h-3.5 text-[#00A83E]" />
                   เงินออมต่อเดือน (บาท)
                 </label>
@@ -730,7 +1105,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                       className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
                         dcaMonthly === amt
                           ? 'bg-[#111111] text-white'
-                          : 'bg-[#F6F8FB] text-[#4D5053] border border-[#E5EAF0]'
+                          : 'bg-[#F6F8FB] text-[#475569] border border-[#E5EAF0]'
                       }`}
                     >
                       ฿{amt.toLocaleString()}
@@ -748,7 +1123,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-[#6B7280] flex items-center gap-1 mb-1.5">
+                <label className="text-[11px] font-bold text-[#64748B] flex items-center gap-1 mb-1.5">
                   <Calendar className="w-3.5 h-3.5 text-[#00A83E]" />
                   ระยะเวลาย้อนหลัง (ข้อมูลราคาจริงรายเดือน)
                 </label>
@@ -761,7 +1136,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                       className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold cursor-pointer ${
                         dcaYears === y
                           ? 'bg-[#111111] text-white'
-                          : 'bg-[#F6F8FB] text-[#4D5053] border border-[#E5EAF0]'
+                          : 'bg-[#F6F8FB] text-[#475569] border border-[#E5EAF0]'
                       }`}
                     >
                       {y} ปี
@@ -773,7 +1148,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
           </div>
 
           {loadingDca && !dcaResult ? (
-            <div className="rounded-3xl bg-white border border-[#EAEEF4] py-16 flex items-center justify-center gap-2 text-xs text-[#6B7280]">
+            <div className="rounded-3xl bg-white border border-[#EAEEF4] py-16 flex items-center justify-center gap-2 text-xs text-[#64748B]">
               <Loader2 className="w-4 h-4 animate-spin text-[#00B843]" />
               <span>กำลังจำลองการออม DCA จากราคาปิดรายเดือนย้อนหลังจริง...</span>
             </div>
@@ -782,7 +1157,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
               {/* 4 Clean KPI Cards */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4">
-                  <div className="text-[11px] font-bold text-[#6B7280]">
+                  <div className="text-[11px] font-bold text-[#64748B]">
                     เงินต้นออมสะสม ({dcaResult.monthsCount} เดือน)
                   </div>
                   <div className="text-xl font-black text-[#111111] mt-1 tabular-nums">
@@ -791,7 +1166,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                 </div>
 
                 <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4">
-                  <div className="text-[11px] font-bold text-[#6B7280]">มูลค่าพอร์ตปัจจุบัน</div>
+                  <div className="text-[11px] font-bold text-[#64748B]">มูลค่าพอร์ตปัจจุบัน</div>
                   <div className="text-xl font-black text-[#111111] mt-1 tabular-nums">
                     ฿{dcaResult.finalValueTHB.toLocaleString()}
                   </div>
@@ -804,7 +1179,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                       : 'bg-[#FFF0F2] border-[#FECDD3]'
                   }`}
                 >
-                  <div className="text-[11px] font-bold text-[#4D5053]">กำไร / ขาดทุนจริง</div>
+                  <div className="text-[11px] font-bold text-[#475569]">กำไร / ขาดทุนจริง</div>
                   <div
                     className={`text-xl font-black mt-1 tabular-nums ${
                       dcaResult.totalProfitTHB >= 0 ? 'text-[#008531]' : 'text-[#E11D48]'
@@ -823,31 +1198,31 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                 </div>
 
                 <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4">
-                  <div className="text-[11px] font-bold text-[#6B7280]">
-                    จำนวนหุ้น & ต้นทุนเฉลี่ย
+                  <div className="text-[11px] font-bold text-[#64748B]">
+                    จำนวนหน่วย & ต้นทุนเฉลี่ย
                   </div>
                   <div className="text-lg font-black text-[#111111] mt-1 tabular-nums">
-                    {formatShares(dcaResult.totalShares)} หุ้น
+                    {formatShares(dcaResult.totalShares)} หน่วย
                   </div>
-                  <div className="text-[11px] font-semibold text-[#6B7280] tabular-nums">
-                    ทุนเฉลี่ย {formatAssetPrice(dcaResult.avgCostNative, dcaResult.item)} (ปัจจุบัน{' '}
+                  <div className="text-[11px] font-semibold text-[#64748B] tabular-nums">
+                    ทุนเฉลี่ย {formatAssetPrice(dcaResult.avgCostNative, dcaResult.item)} (ล่าสุด{' '}
                     {formatAssetPrice(dcaResult.currentPrice, dcaResult.item)})
                   </div>
                 </div>
               </div>
 
-              {/* DCA Growth Chart */}
+              {/* True 1:1 Interactive DCA Growth Chart with Dates & Y-Axis */}
               {dcaResult.series.length >= 2 && (
-                <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_12px_rgba(17,17,17,0.02)]">
-                  <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+                <div className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_12px_rgba(17,17,17,0.02)] space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2.5">
                       <AssetLogoAvatar asset={dcaResult.item} />
                       <div>
                         <div className="text-sm font-black text-[#111111]">
-                          กราฟเติบโต DCA: {dcaResult.item.symbol} ({dcaResult.years} ปี)
+                          กราฟเติบโต DCA: {formatAssetSymbol(dcaResult.item.symbol, dcaResult.item.category)} ({dcaResult.years} ปี)
                         </div>
-                        <div className="text-[11px] text-[#6B7280]">
-                          เส้นเขียว = มูลค่าพอร์ตจริง • เส้นประเทา = เงินต้นที่ออมสะสม • Max Drawdown{' '}
+                        <div className="text-[11px] text-[#64748B]">
+                          เส้นเขียว = มูลค่าพอร์ตจริง • เส้นประ = เงินต้นสะสม • Max Drawdown{' '}
                           <span className="text-[#E11D48] font-bold">
                             {dcaResult.maxDrawdownPct.toFixed(1)}%
                           </span>
@@ -865,23 +1240,25 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                     </button>
                   </div>
 
-                  {/* Hover info strip */}
+                  {/* Hover readout */}
                   {(() => {
                     const pt =
                       dcaHoverIdx !== null && dcaResult.series[dcaHoverIdx]
                         ? dcaResult.series[dcaHoverIdx]
                         : dcaResult.series[dcaResult.series.length - 1];
                     return (
-                      <div className="flex items-center gap-4 flex-wrap text-xs mb-2 bg-[#F6F8FB] rounded-2xl px-3.5 py-2">
-                        <span className="font-bold text-[#6B7280]">เดือน {pt.dateStr}</span>
-                        <span className="font-extrabold text-[#111111] tabular-nums">
-                          เงินต้น ฿{pt.investedTHB.toLocaleString()}
+                      <div className="flex items-center gap-4 flex-wrap text-xs bg-[#FAFBFD] border border-[#EAEEF4] rounded-2xl px-3.5 py-2 tabular-nums">
+                        <span className="font-bold text-[#64748B]">
+                          วันที่ {formatThaiDateFull(pt.dateStr)}
                         </span>
-                        <span className="font-extrabold text-[#008531] tabular-nums">
-                          มูลค่าพอร์ต ฿{pt.valueTHB.toLocaleString()}
+                        <span className="font-extrabold text-[#111111]">
+                          เงินต้น {formatCurrency(pt.investedTHB, 'THB', 0, 0)}
+                        </span>
+                        <span className="font-extrabold text-[#008531]">
+                          มูลค่าพอร์ต {formatCurrency(pt.valueTHB, 'THB', 0, 0)}
                         </span>
                         <span
-                          className={`font-extrabold tabular-nums ${
+                          className={`font-extrabold ${
                             pt.pnlPct >= 0 ? 'text-[#00A83E]' : 'text-[#E11D48]'
                           }`}
                         >
@@ -891,74 +1268,153 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                     );
                   })()}
 
-                  <div className="w-full h-56 relative">
+                  <div
+                    ref={dcaChartWrapRef}
+                    className="relative w-full select-none cursor-crosshair touch-none"
+                    style={{ height: '270px' }}
+                    onMouseLeave={() => setDcaHoverIdx(null)}
+                    onMouseMove={(e) => {
+                      const s = dcaResult.series;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const plotW = Math.max(120, rect.width - 66);
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left - 8) / plotW));
+                      setDcaHoverIdx(Math.round(ratio * (s.length - 1)));
+                    }}
+                  >
                     {(() => {
                       const s = dcaResult.series;
+                      const chartH = 270;
+                      const padL = 8;
+                      const padR = 58;
+                      const padT = 16;
+                      const padB = 32;
+                      const plotW = Math.max(160, dcaBoxW - padL - padR);
+                      const plotH = chartH - padT - padB;
                       const maxVal = Math.max(
                         ...s.map((p) => Math.max(p.valueTHB, p.investedTHB)),
                         1
                       );
+                      const toX = (i: number) => padL + (i / Math.max(1, s.length - 1)) * plotW;
+                      const toY = (v: number) => padT + ((maxVal - v) / maxVal) * plotH;
+
                       const valPath = s
-                        .map((p, i) => {
-                          const x = (i / (s.length - 1)) * 600;
-                          const y = 195 - (p.valueTHB / maxVal) * 180;
-                          return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-                        })
+                        .map((p, i) => `${i === 0 ? 'M' : 'L'}${toX(i).toFixed(1)},${toY(p.valueTHB).toFixed(1)}`)
                         .join(' ');
-                      const areaPath = `${valPath} L600,195 L0,195 Z`;
+                      const areaPath = `${valPath} L${(padL + plotW).toFixed(1)},${padT + plotH} L${padL},${padT + plotH} Z`;
                       const invPath = s
-                        .map((p, i) => {
-                          const x = (i / (s.length - 1)) * 600;
-                          const y = 195 - (p.investedTHB / maxVal) * 180;
-                          return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-                        })
+                        .map((p, i) => `${i === 0 ? 'M' : 'L'}${toX(i).toFixed(1)},${toY(p.investedTHB).toFixed(1)}`)
                         .join(' ');
+
+                      const activeI = dcaHoverIdx !== null ? dcaHoverIdx : s.length - 1;
+                      const activePt = s[activeI];
 
                       return (
                         <svg
-                          viewBox="0 0 600 200"
-                          preserveAspectRatio="none"
-                          className="w-full h-full overflow-visible"
-                          onMouseLeave={() => setDcaHoverIdx(null)}
-                          onMouseMove={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                            setDcaHoverIdx(Math.round(ratio * (s.length - 1)));
-                          }}
+                          width={dcaBoxW}
+                          height={chartH}
+                          viewBox={`0 0 ${dcaBoxW} ${chartH}`}
+                          className="block overflow-visible"
                         >
                           <defs>
                             <linearGradient id="dcaFill" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor="#5DF591" stopOpacity="0.45" />
+                              <stop offset="0%" stopColor="#5DF591" stopOpacity="0.4" />
                               <stop offset="100%" stopColor="#5DF591" stopOpacity="0.02" />
                             </linearGradient>
                           </defs>
+
+                          {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                            const v = maxVal * (1 - t);
+                            const y = toY(v);
+                            return (
+                              <g key={t}>
+                                <line
+                                  x1={padL}
+                                  y1={y}
+                                  x2={padL + plotW}
+                                  y2={y}
+                                  stroke="var(--kairo-svg-grid-fx)"
+                                  strokeWidth="1"
+                                />
+                                <text
+                                  x={padL + plotW + 6}
+                                  y={y + 3.5}
+                                  fontSize="10"
+                                  fontWeight="700"
+                                  fill="var(--kairo-svg-text-muted)"
+                                  className="tabular-nums"
+                                >
+                                  {v >= 1000 ? `฿${(v / 1000).toFixed(0)}k` : `฿${Math.round(v)}`}
+                                </text>
+                              </g>
+                            );
+                          })}
+
                           <path d={areaPath} fill="url(#dcaFill)" />
                           <path
                             d={invPath}
                             fill="none"
-                            stroke="#94A3B8"
+                            stroke="var(--kairo-svg-text-muted)"
                             strokeWidth="2"
                             strokeDasharray="5 4"
                           />
                           <path
                             d={valPath}
                             fill="none"
-                            stroke="#00B843"
-                            strokeWidth="2.8"
+                            stroke="var(--kairo-svg-accent)"
+                            strokeWidth="2.6"
                             strokeLinecap="round"
                             strokeLinejoin="round"
                           />
+
+                          {activePt && (
+                            <>
+                              <circle
+                                cx={toX(activeI)}
+                                cy={toY(activePt.valueTHB)}
+                                r="4.8"
+                                fill="var(--kairo-svg-accent)"
+                                stroke="var(--kairo-svg-stroke-white)"
+                                strokeWidth="2"
+                              />
+                              <circle
+                                cx={toX(activeI)}
+                                cy={toY(activePt.investedTHB)}
+                                r="3.8"
+                                fill="var(--kairo-svg-text-muted)"
+                                stroke="var(--kairo-svg-stroke-white)"
+                                strokeWidth="2"
+                              />
+                            </>
+                          )}
+
                           {dcaHoverIdx !== null && (
                             <line
-                              x1={(dcaHoverIdx / (s.length - 1)) * 600}
-                              y1="5"
-                              x2={(dcaHoverIdx / (s.length - 1)) * 600}
-                              y2="195"
-                              stroke="#64748B"
+                              x1={toX(dcaHoverIdx)}
+                              y1={padT}
+                              x2={toX(dcaHoverIdx)}
+                              y2={padT + plotH}
+                              stroke="var(--kairo-svg-crosshair)"
                               strokeDasharray="3 3"
-                              strokeWidth="1"
+                              strokeWidth="1.2"
                             />
                           )}
+
+                          {[0, 0.25, 0.5, 0.75, 1].map((t, ti) => {
+                            const i = Math.round(t * (s.length - 1));
+                            return (
+                              <text
+                                key={ti}
+                                x={toX(i)}
+                                y={chartH - 8}
+                                textAnchor={ti === 0 ? 'start' : ti === 4 ? 'end' : 'middle'}
+                                fontSize="10.5"
+                                fontWeight="700"
+                                fill="var(--kairo-svg-text-muted)"
+                              >
+                                {formatThaiDateShort(s[i].dateStr)}
+                              </text>
+                            );
+                          })}
                         </svg>
                       );
                     })()}
