@@ -121,7 +121,7 @@ jobs:
     name: Build macOS Universal Installer (.dmg)
     needs: prepare-release
     if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
-    runs-on: macos-14
+    runs-on: macos-latest
     outputs:
       sha256: ${{ steps.checksum.outputs.sha256 }}
       signed: ${{ steps.sign_state.outputs.signed }}
