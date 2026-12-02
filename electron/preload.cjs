@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('kairoDesktop', {
   installUpdate: () => ipcRenderer.invoke('kairo:installUpdate'),
   setFeedUrl: (url) => ipcRenderer.invoke('kairo:setFeedUrl', url),
   translateTexts: (texts) => ipcRenderer.invoke('kairo:translateTexts', texts),
+  updateTrayTicker: (text) => ipcRenderer.invoke('kairo:updateTrayTicker', text),
   openExternal: (url) => ipcRenderer.invoke('kairo:openExternal', url),
   onUpdateStatus: (callback) => {
     if (typeof callback !== 'function') return () => {};

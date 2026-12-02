@@ -15,6 +15,7 @@ import {
   Sun,
   Moon,
   SlidersHorizontal,
+  Settings,
 } from 'lucide-react';
 import { DEFAULT_USD_THB_RATE } from './data/stocks';
 import { APP_VERSION } from './data/appVersion';
@@ -49,8 +50,20 @@ import {
   CreateFXAlertModal,
 } from './components/AlertCenterModal';
 import { AppUpdateModal } from './components/AppUpdateModal';
+import { AppSettingsModal } from './components/AppSettingsModal';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { formatAssetPrice, formatAssetSymbol, formatPercent } from './utils/format';
 import { apiFetch } from './engine/apiFetch';
+import {
+  type AppRuntimeSettings,
+  type RecentAssetEntry,
+  type SyncedBundleData,
+  applyAppSettingsToDocument,
+  loadAppSettings,
+  loadRecentAssets,
+  recordRecentAsset,
+  saveAppSettings,
+} from './engine/appSettingsStore';
 import {
   loadLocalPrefsSync,
   loadPrefsFromIdb,
@@ -179,10 +192,29 @@ export const App: React.FC = () => {
   selectedAssetRef.current = selectedAsset;
   const [showAlertCenter, setShowAlertCenter] = useState<boolean>(false);
   const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
+  const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'GENERAL' | 'SYNC'>('GENERAL');
+  const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
+  const [activePreset, setActivePreset] = useState<
+    'AI_BUY' | 'HIGH_DIV' | 'MOMENTUM' | 'SAFE_HAVEN' | 'NEAR_XD' | null
+  >(null);
+  const [appSettings, setAppSettings] = useState<AppRuntimeSettings>(() => loadAppSettings());
+  const appSettingsRef = useRef<AppRuntimeSettings>(appSettings);
+  appSettingsRef.current = appSettings;
+  const [recentAssets, setRecentAssets] = useState<RecentAssetEntry[]>(() => loadRecentAssets());
   const [hasAppUpdate, setHasAppUpdate] = useState<boolean>(false);
   const [assetAlertModal, setAssetAlertModal] = useState<UniverseAssetItem | null>(null);
   const [fxAlertModal, setFxAlertModal] = useState<FXTimingAnalysis | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    applyAppSettingsToDocument(appSettings);
+    saveAppSettings(appSettings);
+  }, [appSettings]);
+
+  const handleUpdateAppSettings = useCallback((patch: Partial<AppRuntimeSettings>) => {
+    setAppSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
 
   // Portfolio Trades Database & Live Map
   const [trades, setTrades] = useState<PortfolioTrade[]>([]);
@@ -330,6 +362,7 @@ export const App: React.FC = () => {
   const selectAssetAndSyncHash = useCallback((asset: UniverseAssetItem | null) => {
     setSelectedAsset(asset);
     if (asset) {
+      setRecentAssets(recordRecentAsset(asset));
       const targetHash = `#asset=${encodeURIComponent(asset.id)}`;
       if (window.location.hash !== targetHash) {
         window.history.pushState(null, '', targetHash);
@@ -445,7 +478,7 @@ export const App: React.FC = () => {
       if (newNotifications.length > 0) {
         const latest = newNotifications[0];
         setToast(latest.title);
-        if (prev.soundEnabled) playGentleAlertChime();
+        if (prev.soundEnabled && appSettingsRef.current.soundEnabled) playGentleAlertChime();
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           try {
             new Notification(latest.title, { body: latest.message });
@@ -679,8 +712,9 @@ export const App: React.FC = () => {
 
     const tickLivePrices = async () => {
       if (!active) return;
-      if (inFlight || document.hidden) {
-        timerId = setTimeout(tickLivePrices, 1000);
+      const isDesktopHidden = Boolean(document.hidden && window.kairoDesktop?.isDesktop);
+      if (inFlight || (document.hidden && !isDesktopHidden)) {
+        timerId = setTimeout(tickLivePrices, 1500);
         return;
       }
       const idSet = new Set<string>();
@@ -840,7 +874,12 @@ export const App: React.FC = () => {
         inFlight = false;
         if (active) {
           const elapsed = Date.now() - reqStart;
-          const nextDelay = Math.max(200, 950 - elapsed);
+          const baseMs = document.hidden
+            ? 12_000
+            : appSettingsRef.current.powerMode === 'eco'
+            ? 4_500
+            : 950;
+          const nextDelay = Math.max(200, baseMs - elapsed);
           timerId = setTimeout(tickLivePrices, nextDelay);
         }
       }
@@ -1134,6 +1173,12 @@ export const App: React.FC = () => {
       }
     };
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+        setSearchOpen(false);
+        return;
+      }
       if (e.key === 'Escape') {
         setSearchOpen(false);
         setShowFilterDrawer(false);
@@ -1177,6 +1222,158 @@ export const App: React.FC = () => {
       ctrl.abort();
     };
   }, [query]);
+
+  const handleApplyPreset = useCallback(
+    (presetId: 'AI_BUY' | 'HIGH_DIV' | 'MOMENTUM' | 'SAFE_HAVEN' | 'NEAR_XD' | null) => {
+      setActivePreset(presetId);
+      setPage(1);
+      if (!presetId) {
+        setCategoryFilter('ALL');
+        setSignalFilter('ALL');
+        setTrendingFilter('NONE');
+        setSectorFilter('ALL');
+        setSortBy('POPULAR');
+        return;
+      }
+      if (presetId === 'AI_BUY') {
+        setCategoryFilter('ALL');
+        setSignalFilter('ENTRY');
+        setTrendingFilter('NONE');
+        setSectorFilter('ALL');
+        setSortBy('SCORE_DESC');
+      } else if (presetId === 'HIGH_DIV') {
+        setCategoryFilter('ALL');
+        setSignalFilter('ALL');
+        setTrendingFilter('ETF_HIGH_DIV');
+        setSectorFilter('ALL');
+        setSortBy('SCORE_DESC');
+      } else if (presetId === 'MOMENTUM') {
+        setCategoryFilter('ALL');
+        setSignalFilter('ALL');
+        setTrendingFilter('TOP_GAINERS');
+        setSectorFilter('ALL');
+        setSortBy('CHANGE_DESC');
+      } else if (presetId === 'SAFE_HAVEN') {
+        setCategoryFilter('GOLD');
+        setSignalFilter('ALL');
+        setTrendingFilter('NONE');
+        setSectorFilter('ALL');
+        setSortBy('POPULAR');
+      } else if (presetId === 'NEAR_XD') {
+        setCategoryFilter('ALL');
+        setSignalFilter('ALL');
+        setTrendingFilter('NEAR_XD');
+        setSectorFilter('ALL');
+        setSortBy('SCORE_DESC');
+      }
+    },
+    []
+  );
+
+  const handleSelectAssetById = useCallback(
+    async (assetId: string) => {
+      const local =
+        itemsRef.current.find((x) => x.id === assetId) ||
+        liveAssetMap[assetId] ||
+        null;
+      if (local) {
+        selectAssetAndSyncHash(local);
+        return;
+      }
+      try {
+        const res = await apiFetch(`/api/universe/detail?id=${encodeURIComponent(assetId)}`);
+        const json = await res.json();
+        if (json?.item) selectAssetAndSyncHash(json.item);
+      } catch {
+        // ignore
+      }
+    },
+    [liveAssetMap, selectAssetAndSyncHash]
+  );
+
+  const handleImportSyncedPrefs = useCallback(
+    async (data: SyncedBundleData) => {
+      updatePrefs((prev) => {
+        const mergedWatchlist = Array.from(
+          new Set([...(data.watchlist || []), ...prev.watchlist])
+        );
+        const mergedCosts = { ...prev.costNotes, ...(data.costNotes || {}) };
+        const existingAlertIds = new Set(prev.alerts.map((a) => a.id));
+        const newAlerts = (data.alerts || []).filter((a) => !existingAlertIds.has(a.id));
+        return {
+          ...prev,
+          watchlist: mergedWatchlist,
+          costNotes: mergedCosts,
+          alerts: [...newAlerts, ...prev.alerts],
+        };
+      });
+
+      if (Array.isArray(data.trades) && data.trades.length > 0) {
+        const existingSig = new Set(
+          tradesRef.current.map(
+            (t) => `${t.symbol}|${t.side}|${t.shares}|${t.price}|${t.tradeDate}`
+          )
+        );
+        for (const tr of data.trades) {
+          const sig = `${tr.symbol}|${tr.side}|${tr.shares}|${tr.price}|${tr.tradeDate}`;
+          if (existingSig.has(sig)) continue;
+          existingSig.add(sig);
+          const { id: _id, createdAt: _c, ...payload } = tr;
+          try {
+            const res = await apiFetch('/api/portfolio/trades', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const json = await res.json();
+            if (json?.ok && Array.isArray(json.trades)) {
+              setTrades(json.trades);
+            }
+          } catch {
+            // ignore individual trade error
+          }
+        }
+      }
+
+      setToast('นำเข้าข้อมูลพอร์ตและรายการโปรดจากรหัสซิงก์เรียบร้อยแล้ว!');
+      fetchUniverse(false);
+    },
+    [updatePrefs, fetchUniverse]
+  );
+
+  // Stream concise live price summary to macOS Menu Bar / Windows System Tray (Electron Desktop only)
+  const lastTrayLabelRef = useRef<string>('');
+  useEffect(() => {
+    const bridge = window.kairoDesktop;
+    if (!bridge?.isDesktop || typeof bridge.updateTrayTicker !== 'function') return;
+
+    const parts: string[] = [];
+    // Prefer top watchlist item if loaded, otherwise Gold / BTC from marketPulse
+    const favId = prefs.watchlist[0];
+    const favAsset = favId ? liveAssetMap[favId] : null;
+    if (favAsset && favAsset.price > 0) {
+      const sym = formatAssetSymbol(favAsset.symbol, favAsset.category);
+      const sign = favAsset.changePercent >= 0 ? '+' : '';
+      parts.push(`${sym} ${formatAssetPrice(favAsset.price, favAsset)} (${sign}${favAsset.changePercent.toFixed(1)}%)`);
+    }
+    const goldPulse = marketPulse.find(
+      (p) => /gold|xau|ทอง/i.test(p.label) || /gold|xau/i.test(p.symbol)
+    );
+    if (goldPulse && goldPulse.price && parts.length < 1) {
+      const sign = goldPulse.changePercent >= 0 ? '+' : '';
+      parts.push(`XAU ${goldPulse.price} (${sign}${goldPulse.changePercent.toFixed(1)}%)`);
+    }
+    if (parts.length === 0 && marketPulse[0]?.price) {
+      const p0 = marketPulse[0];
+      const sign = p0.changePercent >= 0 ? '+' : '';
+      parts.push(`${p0.label} ${p0.price} (${sign}${p0.changePercent.toFixed(1)}%)`);
+    }
+    const label = parts.join(' • ');
+    if (label && label !== lastTrayLabelRef.current) {
+      lastTrayLabelRef.current = label;
+      bridge.updateTrayTicker(label).catch(() => {});
+    }
+  }, [marketPulse, liveAssetMap, prefs.watchlist]);
 
   const navItems: Array<{
     id: GuideTab;
@@ -1249,7 +1446,7 @@ export const App: React.FC = () => {
               placeholder="ค้นหาหุ้น, ETF, ทอง, ฟอเร็กซ์ (NVDA, PTT, EUR/USD)..."
               className="w-full pl-9 pr-9 py-2 rounded-full bg-[#F4F6FA] border border-[#E5EAF0] focus:border-[#111111] focus:bg-white text-xs sm:text-sm font-medium text-[#111111] placeholder:text-[#94A3B8] transition"
             />
-            {query && (
+            {query ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1260,6 +1457,16 @@ export const App: React.FC = () => {
                 className="w-6 h-6 rounded-full bg-[#E2E8F0] hover:bg-[#CBD5E1] text-[#334155] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowCommandPalette(true)}
+                title="ค้นหาและสั่งงานด่วน (⌘K / Ctrl+K)"
+                aria-label="เปิดแถบสั่งงานด่วน ⌘K"
+                className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-white border border-[#E2E8F0] text-[10px] font-black text-[#64748B] hover:text-[#111111] hover:border-[#CBD5E1] absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer transition"
+              >
+                ⌘K
               </button>
             )}
 
@@ -1648,6 +1855,19 @@ export const App: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => {
+                setSettingsInitialTab('GENERAL');
+                setShowSettingsModal(true);
+              }}
+              className="w-9 h-9 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[#475569] hover:text-[#111111] flex items-center justify-center transition cursor-pointer shrink-0"
+              title="ตั้งค่าแอป ตัวอักษร และย้ายข้อมูล QR"
+              aria-label="ตั้งค่าแอป"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowAlertCenter(true)}
               className="relative w-9 h-9 rounded-full bg-[#111111] hover:bg-[#262626] text-white flex items-center justify-center transition cursor-pointer shrink-0"
               title="ศูนย์แจ้งเตือน"
@@ -1749,7 +1969,14 @@ export const App: React.FC = () => {
                   signalFilter={signalFilter}
                   watchlist={prefs.watchlist}
                   costNotes={prefs.costNotes}
+                  activePreset={activePreset}
+                  onApplyPreset={handleApplyPreset}
+                  recentAssets={recentAssets}
+                  onSelectRecentById={(id) => {
+                    void handleSelectAssetById(id);
+                  }}
                   onCategoryChange={(c) => {
+                    setActivePreset(null);
                     const isFxSector = sectorFilter.startsWith('FX_');
                     if (c === 'FOREX' && !isFxSector) {
                       setSectorFilter('ALL');
@@ -1760,10 +1987,12 @@ export const App: React.FC = () => {
                     setPage(1);
                   }}
                   onSectorChange={(s) => {
+                    setActivePreset(null);
                     setSectorFilter(s);
                     setPage(1);
                   }}
                   onSignalChange={(s) => {
+                    setActivePreset(null);
                     setSignalFilter(s);
                     setPage(1);
                   }}
@@ -1983,6 +2212,42 @@ export const App: React.FC = () => {
         open={showUpdateModal}
         onClose={() => setShowUpdateModal(false)}
         onUpdateAvailableChange={(avail) => setHasAppUpdate(avail)}
+      />
+
+      <AppSettingsModal
+        open={showSettingsModal}
+        initialTab={settingsInitialTab}
+        onClose={() => setShowSettingsModal(false)}
+        settings={appSettings}
+        onUpdateSettings={handleUpdateAppSettings}
+        themeMode={themeMode}
+        onToggleTheme={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        prefs={prefs}
+        trades={trades}
+        onImportSyncedPrefs={(data) => {
+          void handleImportSyncedPrefs(data);
+        }}
+      />
+
+      <CommandPaletteModal
+        open={showCommandPalette}
+        onClose={() => setShowCommandPalette(false)}
+        recents={recentAssets}
+        themeMode={themeMode}
+        onSelectAsset={(asset) => selectAssetAndSyncHash(asset)}
+        onSelectAssetById={(id) => {
+          void handleSelectAssetById(id);
+        }}
+        onNavigateTab={(tab) => {
+          selectAssetAndSyncHash(null);
+          setActiveTab(tab);
+        }}
+        onToggleTheme={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onOpenSettings={() => {
+          setSettingsInitialTab('GENERAL');
+          setShowSettingsModal(true);
+        }}
+        onOpenUpdateModal={() => setShowUpdateModal(true)}
       />
     </div>
   );

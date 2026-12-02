@@ -393,3 +393,13 @@ html.dark .skeleton-shimmer {
 .ticker-scroll:hover {
   animation-play-state: paused;
 }
+
+/* ── Privacy Mode (Blur sensitive portfolio money figures; hover to peek) ── */
+html.kairo-privacy-mode .kairo-private-amount {
+  filter: blur(8px);
+  user-select: none;
+  transition: filter 180ms ease;
+}
+html.kairo-privacy-mode .kairo-private-amount:hover {
+  filter: blur(0);
+}

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, shell, session, dialog } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, shell, session, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -15,6 +15,8 @@ const DEFAULT_RELEASE_DOWNLOAD_BASE =
 const TRUSTED_UPDATE_HOST_SUFFIXES = ['github.com', 'githubusercontent.com'];
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
 let staticServer = null;
 let appOrigin = null;
 let configuredFeedUrl = DEFAULT_MANIFEST_URL;
@@ -696,6 +698,14 @@ async function createWindow() {
     }
   });
 
+  // Hide to Menu Bar / System Tray when closing window so live price alerts keep watching!
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isSafeExternalUrl(url)) {
       shell.openExternal(url);
@@ -811,6 +821,92 @@ ipcMain.handle('kairo:openExternal', (_event, url) => {
   }
 });
 
+function createAppTray() {
+  if (tray) return;
+  try {
+    const iconCandidates = [
+      path.join(__dirname, '..', 'build', 'icon.png'),
+      path.join(process.resourcesPath || '', 'icon.png'),
+    ];
+    let icon = nativeImage.createEmpty();
+    for (const p of iconCandidates) {
+      if (p && fs.existsSync(p)) {
+        const img = nativeImage.createFromPath(p);
+        if (!img.isEmpty()) {
+          icon = img.resize({ width: 18, height: 18 });
+          break;
+        }
+      }
+    }
+    tray = new Tray(icon);
+    tray.setToolTip('KairoPro — ราคาสด & แจ้งเตือน AI');
+    if (process.platform === 'darwin') {
+      tray.setTitle(' KairoPro');
+    }
+
+    const showMainWindow = () => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow();
+        return;
+      }
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    };
+
+    const trayMenu = Menu.buildFromTemplate([
+      {
+        label: 'เปิดหน้าต่าง KairoPro',
+        click: showMainWindow,
+      },
+      {
+        label: 'ซ่อนไปทำงานพื้นหลัง (รับแจ้งเตือนต่อ)',
+        click: () => {
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'ตรวจสอบอัปเดตซอฟต์แวร์...',
+        click: () => {
+          showMainWindow();
+          performCheckForUpdates().catch(() => {});
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'ออกจาก KairoPro',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+
+    tray.setContextMenu(trayMenu);
+    tray.on('double-click', showMainWindow);
+  } catch {
+    tray = null;
+  }
+}
+
+ipcMain.handle('kairo:updateTrayTicker', (_event, rawText) => {
+  if (!tray) return;
+  const clean = String(rawText || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 48);
+  if (!clean) return;
+  try {
+    if (process.platform === 'darwin') {
+      tray.setTitle(` ${clean}`);
+    }
+    tray.setToolTip(`KairoPro • ${clean}`);
+  } catch {
+    // ignore tray update errors
+  }
+});
+
 async function translateSingleNode(text) {
   const clean = String(text || '').trim().slice(0, 1400);
   if (!clean || /[\u0E00-\u0E7F]/.test(clean.slice(0, 80))) return clean;
@@ -898,6 +994,7 @@ app.whenReady().then(async () => {
   buildNativeMenu();
   configureSessionSecurity();
   configureMarketCorsBypass();
+  createAppTray();
   await createWindow();
 
   // Quietly check for updates 6 seconds after launch
@@ -908,10 +1005,17 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow();
+    } else {
+      mainWindow.show();
+      mainWindow.focus();
     }
   });
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
 });
 
 app.on('window-all-closed', () => {

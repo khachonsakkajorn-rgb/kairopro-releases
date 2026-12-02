@@ -585,13 +585,13 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
               <div className="flex items-baseline gap-3 flex-wrap">
                 <PriceFlashSpan
                   price={summary.totalValueTHB}
-                  className="text-3xl sm:text-4xl font-black text-[#111111] tracking-tight tabular-nums"
+                  className="kairo-private-amount text-3xl sm:text-4xl font-black text-[#111111] tracking-tight tabular-nums"
                 >
                   {formatCurrency(summary.totalValueTHB, 'THB', 0, 0)}
                 </PriceFlashSpan>
                 {summary.totalCostTHB > 0 && (
                   <span
-                    className={`inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold px-3 py-1 rounded-full tabular-nums ${
+                    className={`kairo-private-amount inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold px-3 py-1 rounded-full tabular-nums ${
                       isUnrealizedUp
                         ? 'bg-[#E8FBF0] text-[#009939]'
                         : 'bg-[#FFF0F2] text-[#E11D48]'
@@ -610,7 +610,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                   </span>
                 )}
               </div>
-              <div className="text-xs text-[#64748B] font-semibold mt-1 tabular-nums">
+              <div className="kairo-private-amount text-xs text-[#64748B] font-semibold mt-1 tabular-nums">
                 เทียบเท่า ≈ {formatCurrency(summary.totalValueTHB / Math.max(1, usdThbRate), 'USD')} • ถือครอง {summary.holdings.length} สินทรัพย์
               </div>
             </div>

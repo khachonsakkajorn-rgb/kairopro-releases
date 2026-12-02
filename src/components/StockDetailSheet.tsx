@@ -36,6 +36,7 @@ import {
   Activity,
   FileText,
   Wallet,
+  Share2,
 } from 'lucide-react';
 import {
   AIAnalysisReport,
@@ -52,6 +53,7 @@ import {
   UniverseAssetItem,
 } from '../types';
 import { InteractiveChart } from './InteractiveChart';
+import { generateShareSnapshotBlob } from '../utils/shareSnapshotCard';
 import { AssetLogoAvatar, PriceFlashSpan, SessionBadge } from './SignalScannerView';
 import {
   AnalystTargetSVG,
@@ -248,6 +250,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const [copiedPlan, setCopiedPlan] = useState<boolean>(false);
   const [quickAlertDone, setQuickAlertDone] = useState<boolean>(false);
   const [planRefreshNonce, setPlanRefreshNonce] = useState<number>(0);
+  const [sharingCard, setSharingCard] = useState<boolean>(false);
+  const [shareDone, setShareDone] = useState<boolean>(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const tfAbortRef = useRef<AbortController | null>(null);
@@ -849,6 +853,59 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     setTimeout(() => setCopiedPlan(false), 2000);
   };
 
+  const handleShareSnapshot = async () => {
+    if (sharingCard) return;
+    setSharingCard(true);
+    try {
+      const { blob, filename } = await generateShareSnapshotBlob({
+        asset,
+        livePrice: liveMainPrice,
+        changePct: liveMainChangePct,
+        timeframe,
+        candles: activeCandles,
+        plan: activePlan,
+      });
+      const file = new File([blob], filename, { type: 'image/png' });
+
+      // 1) Native OS share sheet on mobile / supported browsers
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: `KairoPro — ${displaySymbol}`,
+        });
+      } else {
+        // 2) Copy PNG to clipboard (best-effort) + download crisp PNG immediately
+        try {
+          if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          }
+        } catch {
+          // ignore clipboard restrictions
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }
+
+      setShareDone(true);
+      setTimeout(() => setShareDone(false), 2400);
+    } catch {
+      // ignore cancelled share
+    } finally {
+      setSharingCard(false);
+    }
+  };
+
   const handleCostSave = (e: React.FormEvent) => {
     e.preventDefault();
     const v = parseFloat(costInput);
@@ -937,6 +994,29 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               </button>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleShareSnapshot}
+                  disabled={sharingCard}
+                  title="แชร์การ์ดสรุปเป็นรูปภาพ (PNG)"
+                  aria-label="แชร์การ์ดสรุปเป็นรูปภาพ"
+                  className={`h-9 rounded-full border flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    shareDone
+                      ? 'px-3 bg-[#E8FBF0] border-[#BBF7D0] text-[#008531]'
+                      : 'w-9 bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#EAEEF4] text-[#64748B] hover:text-[#111111]'
+                  }`}
+                >
+                  {sharingCard ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : shareDone ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span className="text-[11px] font-extrabold">บันทึกรูปแล้ว</span>
+                    </>
+                  ) : (
+                    <Share2 className="w-4 h-4" />
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowCostForm((v) => !v)}

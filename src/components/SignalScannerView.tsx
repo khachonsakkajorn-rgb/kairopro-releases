@@ -19,7 +19,13 @@ import {
   LayoutGrid,
   Layers,
   Compass,
+  Sparkles,
+  Flame,
+  Coins,
+  ShieldCheck,
+  Calendar,
 } from 'lucide-react';
+import type { RecentAssetEntry } from '../engine/appSettingsStore';
 import { MiniScoreRing, TradeRangeTrackSVG } from './VisualWidgets';
 import {
   AssetCategory,
@@ -238,6 +244,10 @@ interface SignalScannerViewProps {
   onOpenPortfolio: () => void;
   onToggleWatchlist: (assetId: string) => void;
   onQuickCreateAlert: (asset: UniverseAssetItem) => void;
+  activePreset?: string | null;
+  onApplyPreset?: (presetId: 'AI_BUY' | 'HIGH_DIV' | 'MOMENTUM' | 'SAFE_HAVEN' | 'NEAR_XD' | null) => void;
+  recentAssets?: RecentAssetEntry[];
+  onSelectRecentById?: (assetId: string) => void;
 }
 
 const MARKET_SVG_MAP: Record<string, string> = {
@@ -269,7 +279,27 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
   onOpenPortfolio,
   onToggleWatchlist,
   onQuickCreateAlert,
+  activePreset = null,
+  onApplyPreset,
+  recentAssets = [],
+  onSelectRecentById,
 }) => {
+  const [briefCollapsed, setBriefCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kairo_daily_brief_collapsed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleBriefCollapsed = () => {
+    setBriefCollapsed((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem('kairo_daily_brief_collapsed_v1', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
   const prefetchedRef = useRef<Map<string, number>>(new Map());
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -401,8 +431,149 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
     return m;
   }, [portfolioSummary.holdings]);
 
+  // 30-Second Daily Market Brief computed 100% from real live market pulse & AI breadth
+  const marketBrief = useMemo(() => {
+    const pulseValid = marketPulse.filter((m) => Number.isFinite(m.changePercent));
+    const avgPulseChg =
+      pulseValid.length > 0
+        ? pulseValid.reduce((s, m) => s + m.changePercent, 0) / pulseValid.length
+        : 0;
+    const breadthBias = (entryPct - exitPct) * 0.45;
+    const moodScore = Math.max(
+      8,
+      Math.min(94, Math.round(50 + breadthBias + avgPulseChg * 12))
+    );
+    const moodLabel =
+      moodScore >= 70
+        ? 'คึกคัก / มั่นใจสูง'
+        : moodScore >= 56
+        ? 'เชิงบวกอ่อนๆ'
+        : moodScore >= 44
+        ? 'สมดุล / เลือกตัวเล่น'
+        : moodScore >= 30
+        ? 'ระมัดระวัง / เลือกเก็บแนวรับ'
+        : 'กลัวมาก / ผันผวนสูง';
+    const moodColor =
+      moodScore >= 60
+        ? 'text-[#00A83E] bg-[#EEFCF3] border-[#BBF7D0]'
+        : moodScore >= 42
+        ? 'text-[#B45309] bg-[#FFF9EB] border-[#FDE68A]'
+        : 'text-[#E11D48] bg-[#FFF1F3] border-[#FECDD3]';
+
+    const sortedPulse = [...pulseValid].sort((a, b) => b.changePercent - a.changePercent);
+    const topLeader = sortedPulse[0] || null;
+    const topLaggard = sortedPulse[sortedPulse.length - 1] || null;
+
+    const headline =
+      moodScore >= 58
+        ? `ตลาดโลกวันนี้ภาพรวมเป็นบวก — พบสินทรัพย์พร้อมเข้าสะสม ${counts.entry.toLocaleString()} รายการ`
+        : moodScore >= 42
+        ? `ตลาดโลกวันนี้แกว่งตัวสมดุล — เหมาะกับการทยอยรอย่อรับตามโซนสีเหลือง (${counts.entry.toLocaleString()} ตัวพร้อมเข้า)`
+        : `ตลาดโลกวันนี้ยังมีแรงขายกดดัน — แนะนำเน้นตั้งรับในโซนแนวรับสำคัญ ไม่ไล่ราคา (${counts.wait.toLocaleString()} ตัวรอดูจังหวะ)`;
+
+    const pulseNote =
+      topLeader && topLaggard && topLeader.symbol !== topLaggard.symbol
+        ? `เด่นสุดตอนนี้คือ ${topLeader.label} (${formatPercent(topLeader.changePercent)}) ขณะที่ ${topLaggard.label} อ่อนตัว (${formatPercent(topLaggard.changePercent)})`
+        : 'ติดตามราคาสดจากตลาดโลกและปฏิทินข่าวเศรษฐกิจด้านล่างได้แบบเรียลไทม์';
+
+    return { moodScore, moodLabel, moodColor, headline, pulseNote };
+  }, [marketPulse, entryPct, exitPct, counts.entry, counts.wait]);
+
   return (
     <div className="space-y-4">
+      {/* 0. 30-SECOND DAILY MARKET BRIEF & MARKET MOOD + RECENT HISTORY */}
+      <section className="rounded-3xl bg-white border border-[#EAEEF4] px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-2xl bg-[#111111] text-[#5DF591] flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xs sm:text-sm font-black text-[#111111]">
+                  สรุปตลาดวันนี้ใน 30 วินาที
+                </h2>
+                <span
+                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border tabular-nums ${marketBrief.moodColor}`}
+                >
+                  อารมณ์ตลาด {marketBrief.moodScore}/100 • {marketBrief.moodLabel}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleBriefCollapsed}
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#64748B] hover:text-[#111111] transition cursor-pointer shrink-0"
+          >
+            <span>{briefCollapsed ? 'แสดงสรุป' : 'ซ่อน'}</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform ${briefCollapsed ? '' : 'rotate-180'}`}
+            />
+          </button>
+        </div>
+
+        {!briefCollapsed && (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-center">
+              <div className="lg:col-span-2 space-y-1">
+                <p className="text-xs sm:text-[13px] font-bold text-[#111111] leading-relaxed">
+                  {marketBrief.headline}
+                </p>
+                <p className="text-[11px] font-medium text-[#64748B] leading-relaxed">
+                  {marketBrief.pulseNote}
+                </p>
+              </div>
+
+              {/* Clean Market Mood Meter */}
+              <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-3.5 py-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-bold text-[#64748B]">
+                  <span>กลัว / ระวัง</span>
+                  <span className="font-black text-[#111111] tabular-nums">
+                    {marketBrief.moodScore}/100
+                  </span>
+                  <span>คึกคัก / มั่นใจ</span>
+                </div>
+                <div className="relative h-2 rounded-full bg-gradient-to-r from-[#F43F5E] via-[#FACC15] to-[#00C853]">
+                  <div
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-[#111111] border-2 border-white shadow-sm transition-all duration-300"
+                    style={{ left: `${marketBrief.moodScore}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Recent Viewed Assets Quick-Jump Chips */}
+            {recentAssets.length > 0 && onSelectRecentById && (
+              <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-[#F1F5F9]">
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#94A3B8] mr-1">
+                  <Clock className="w-3 h-3" />
+                  ดูล่าสุด:
+                </span>
+                {recentAssets.map((rec) => (
+                  <button
+                    key={rec.id}
+                    type="button"
+                    onClick={() => onSelectRecentById(rec.id)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#EAEEF4] text-[11px] font-extrabold text-[#111111] transition cursor-pointer tabular-nums"
+                  >
+                    <span>{formatAssetSymbol(rec.symbol, rec.category)}</span>
+                    <span
+                      className={`text-[10px] ${
+                        rec.changePercent >= 0 ? 'text-[#00A83E]' : 'text-[#E11D48]'
+                      }`}
+                    >
+                      {formatPercent(rec.changePercent)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* 1. REDESIGNED VISUAL CATEGORY DOCK (RIGHT AT THE TOP — CLEAN, SPACIOUS & EFFORTLESS) */}
       <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_18px_rgba(17,17,17,0.03)] space-y-3.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -506,6 +677,61 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
           })}
         </div>
 
+        {/* 1-Click Beginner-Friendly Smart Presets ("คัดสินทรัพย์ให้ฉันเลย") */}
+        {onApplyPreset && (
+          <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-[#F1F5F9]">
+            <span className="text-[11px] font-extrabold text-[#64748B] mr-1">
+              คัดให้ฉันเลย:
+            </span>
+            {(
+              [
+                {
+                  id: 'AI_BUY',
+                  label: 'น่าสะสมตอนนี้',
+                  icon: <CheckCircle2 className="w-3.5 h-3.5 text-[#00A83E]" />,
+                },
+                {
+                  id: 'HIGH_DIV',
+                  label: 'สายปันผลเด่น',
+                  icon: <Coins className="w-3.5 h-3.5 text-[#D97706]" />,
+                },
+                {
+                  id: 'MOMENTUM',
+                  label: 'กำลังวิ่งแรงวันนี้',
+                  icon: <Flame className="w-3.5 h-3.5 text-[#E11D48]" />,
+                },
+                {
+                  id: 'SAFE_HAVEN',
+                  label: 'หลบภัยทอง & แร่',
+                  icon: <ShieldCheck className="w-3.5 h-3.5 text-[#0284C7]" />,
+                },
+                {
+                  id: 'NEAR_XD',
+                  label: 'ใกล้ขึ้น XD',
+                  icon: <Calendar className="w-3.5 h-3.5 text-[#7C3AED]" />,
+                },
+              ] as const
+            ).map((p) => {
+              const active = activePreset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onApplyPreset(active ? null : p.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-extrabold border transition cursor-pointer ${
+                    active
+                      ? 'bg-[#111111] text-white border-[#111111] shadow-xs'
+                      : 'bg-[#FAFBFD] hover:bg-white border-[#E2E8F0] text-[#334155]'
+                  }`}
+                >
+                  {p.icon}
+                  <span>{p.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Forex Market Zones + Sub-Groups (when FOREX active) */}
         {categoryFilter === 'FOREX' && (
           <div className="space-y-3 pt-1 border-t border-[#F1F5F9]">
@@ -603,7 +829,7 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                     <Wallet className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">พอร์ตของฉัน • เรียลไทม์</span>
                   </div>
-                  <div className="flex items-baseline gap-2 flex-wrap mt-0.5">
+                  <div className="kairo-private-amount flex items-baseline gap-2 flex-wrap mt-0.5">
                     <span className="text-2xl sm:text-[26px] font-black text-[#111111] tabular-nums tracking-tight leading-tight">
                       {formatCurrency(portfolioSummary.totalValueTHB, 'THB', 0, 0)}
                     </span>
@@ -619,7 +845,7 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                       {formatCurrency(portfolioSummary.totalUnrealizedPnlTHB, 'THB', 0, 0)} ({formatPercent(portfolioSummary.totalUnrealizedPnlPct)})
                     </span>
                   </div>
-                  <div className="flex items-center gap-3 text-[11px] font-bold text-[#64748B] mt-1 flex-wrap tabular-nums">
+                  <div className="kairo-private-amount flex items-center gap-3 text-[11px] font-bold text-[#64748B] mt-1 flex-wrap tabular-nums">
                     <span>
                       ต้นทุน {formatCurrency(portfolioSummary.totalCostTHB, 'THB', 0, 0)}
                     </span>
