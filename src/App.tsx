@@ -1013,7 +1013,66 @@ export const App: React.FC = () => {
         ? prev.watchlist
         : [asset.id, ...prev.watchlist],
     }));
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
     setToast(`ตั้งแจ้งเตือนสดสำหรับ ${symDisp} เรียบร้อย!`);
+  };
+
+  const handleQuickCreatePlanAlerts = (
+    asset: UniverseAssetItem,
+    tp1: number,
+    sl: number
+  ) => {
+    const symDisp = formatAssetSymbol(asset.symbol, asset.category);
+    const now = Date.now();
+    const rulesToAdd: AlertRule[] = [];
+    if (tp1 > 0) {
+      rulesToAdd.push({
+        id: `rule-tp1-${now}`,
+        targetType: 'ASSET',
+        targetId: asset.id,
+        symbolLabel: `${symDisp} (TP1)`,
+        category: asset.category,
+        currency: asset.currency,
+        quoteCurrency: asset.quoteCurrency,
+        priceDecimals: asset.priceDecimals,
+        condition: 'PRICE_GTE',
+        thresholdValue: tp1,
+        enabled: true,
+        triggered: false,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    if (sl > 0) {
+      rulesToAdd.push({
+        id: `rule-sl-${now + 1}`,
+        targetType: 'ASSET',
+        targetId: asset.id,
+        symbolLabel: `${symDisp} (SL)`,
+        category: asset.category,
+        currency: asset.currency,
+        quoteCurrency: asset.quoteCurrency,
+        priceDecimals: asset.priceDecimals,
+        condition: 'PRICE_LTE',
+        thresholdValue: sl,
+        enabled: true,
+        triggered: false,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    if (rulesToAdd.length === 0) return;
+    updatePrefs((prev) => ({
+      ...prev,
+      alerts: [...rulesToAdd, ...prev.alerts],
+      watchlist: prev.watchlist.includes(asset.id)
+        ? prev.watchlist
+        : [asset.id, ...prev.watchlist],
+    }));
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+    setToast(`ตั้งเตือน TP1 & SL สำหรับ ${symDisp} แล้ว (แจ้งเตือนเดสก์ท็อปพร้อมทำงาน)`);
   };
 
   const handleCreateFXAlert = (code: FXCurrencyCode, targetRate: number) => {
@@ -1535,28 +1594,48 @@ export const App: React.FC = () => {
               )}
             </button>
 
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.93 }}
               onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              className="h-9 px-2.5 sm:px-3 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[#475569] hover:text-[#111111] text-[11px] font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+              className="h-9 px-2.5 sm:px-3 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[#475569] hover:text-[#111111] text-[11px] font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 overflow-hidden"
               title={themeMode === 'dark' ? 'สลับเป็นธีมสว่าง (กลางวัน)' : 'สลับเป็นธีมมืด (กลางคืน)'}
               aria-label={themeMode === 'dark' ? 'สลับเป็นธีมสว่าง' : 'สลับเป็นธีมมืด'}
             >
-              {themeMode === 'dark' ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-[#FBBF24]" />
-                  <span className="hidden md:inline">ธีมขาว</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-[#475569]" />
-                  <span className="hidden md:inline">ธีมมืด</span>
-                </>
-              )}
-            </button>
+              <AnimatePresence mode="wait" initial={false}>
+                {themeMode === 'dark' ? (
+                  <motion.span
+                    key="sun"
+                    initial={{ rotate: -90, scale: 0.5, opacity: 0 }}
+                    animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                    exit={{ rotate: 90, scale: 0.5, opacity: 0 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <Sun className="w-3.5 h-3.5 text-[#FBBF24]" />
+                    <span className="hidden md:inline">ธีมขาว</span>
+                  </motion.span>
+                ) : (
+                  <motion.span
+                    key="moon"
+                    initial={{ rotate: 90, scale: 0.5, opacity: 0 }}
+                    animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                    exit={{ rotate: -90, scale: 0.5, opacity: 0 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <Moon className="w-3.5 h-3.5 text-[#475569]" />
+                    <span className="hidden md:inline">ธีมมืด</span>
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </motion.button>
 
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.06 }}
+              whileTap={{ scale: 0.9, rotate: -35 }}
               onClick={() => fetchUniverse(true)}
               className="w-9 h-9 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[#111111] flex items-center justify-center transition cursor-pointer shrink-0"
               title={lastUpdated ? `ซิงก์สดล่าสุด ${lastUpdated} (คลิกเพื่อรีเฟรช)` : 'รีเฟรชข้อมูลสด'}
@@ -1565,7 +1644,7 @@ export const App: React.FC = () => {
               <RefreshCw
                 className={`w-4 h-4 text-[#00B843] ${loadingMarket ? 'animate-spin' : ''}`}
               />
-            </button>
+            </motion.button>
 
             <button
               type="button"
@@ -1642,6 +1721,9 @@ export const App: React.FC = () => {
                   onToggleStar={() => handleToggleWatchlist(selectedAsset.id)}
                   onSaveCostNote={(cost) => handleSaveCostNote(selectedAsset.id, cost)}
                   onOpenCreateAlert={() => setAssetAlertModal(selectedAsset)}
+                  onQuickSetPlanAlerts={(tp1, sl) =>
+                    handleQuickCreatePlanAlerts(selectedAsset, tp1, sl)
+                  }
                 />
               </motion.div>
             ) : activeTab === 'STOCKS' ? (
@@ -1769,39 +1851,53 @@ export const App: React.FC = () => {
 
       {/* UNIVERSAL FLOATING BOTTOM NAVIGATION DOCK (RESPONSIVE FOR iPHONE & MACBOOK) */}
       <div className="fixed bottom-3 inset-x-0 z-30 flex justify-center px-3 pointer-events-none">
-        <nav className="pointer-events-auto w-full max-w-[440px] bg-white/95 backdrop-blur-xl border border-[#E2E8F0] rounded-3xl sm:rounded-full p-1.5 shadow-[0_12px_36px_rgba(15,23,42,0.12)] grid grid-cols-4 gap-1">
+        <motion.nav
+          initial={{ y: 24, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+          className="pointer-events-auto w-full max-w-[440px] bg-white/95 backdrop-blur-xl border border-[#E2E8F0] rounded-3xl sm:rounded-full p-1.5 shadow-[0_12px_36px_rgba(15,23,42,0.12)] grid grid-cols-4 gap-1"
+        >
           {navItems.map((tab) => {
             const active = !selectedAsset && activeTab === tab.id;
             return (
-              <button
+              <motion.button
                 key={tab.id}
                 type="button"
+                whileHover={{ scale: active ? 1 : 1.03 }}
+                whileTap={{ scale: 0.93 }}
                 onClick={() => {
                   selectAssetAndSyncHash(null);
                   setActiveTab(tab.id);
                 }}
-                className={`relative py-2 px-1.5 sm:px-2.5 rounded-2xl sm:rounded-full flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition cursor-pointer ${
+                className={`relative py-2 px-1.5 sm:px-2.5 rounded-2xl sm:rounded-full flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#111111] text-[#5DF591] shadow-sm'
-                    : 'text-[#64748B] hover:text-[#111111] hover:bg-[#F4F6FA]'
+                    ? 'text-[#5DF591]'
+                    : 'text-[#64748B] hover:text-[#111111]'
                 }`}
               >
-                {tab.icon}
-                <span className="text-[10px] sm:text-xs font-extrabold leading-none whitespace-nowrap">
+                {active && (
+                  <motion.span
+                    layoutId="kairo-nav-pill"
+                    transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                    className="absolute inset-0 rounded-2xl sm:rounded-full kairo-spring-pill shadow-sm -z-10"
+                  />
+                )}
+                <span className="relative z-10 flex items-center justify-center">{tab.icon}</span>
+                <span className="relative z-10 text-[10px] sm:text-xs font-extrabold leading-none whitespace-nowrap">
                   {tab.label}
                 </span>
                 {tab.badge !== undefined && (
-                  <span className="absolute top-1 right-2 sm:static min-w-[15px] h-[15px] sm:h-4 px-1 rounded-full bg-[#5DF591] text-[#111111] text-[9px] font-black flex items-center justify-center">
+                  <span className="relative z-10 absolute top-1 right-2 sm:static min-w-[15px] h-[15px] sm:h-4 px-1 rounded-full bg-[#5DF591] text-[#111111] text-[9px] font-black flex items-center justify-center">
                     {tab.badge}
                   </span>
                 )}
                 {tab.dot && !active && (
-                  <span className="absolute top-1.5 right-2.5 sm:static w-1.5 h-1.5 rounded-full bg-[#00C853] shrink-0" />
+                  <span className="relative z-10 absolute top-1.5 right-2.5 sm:static w-1.5 h-1.5 rounded-full bg-[#00C853] shrink-0 animate-pulse" />
                 )}
-              </button>
+              </motion.button>
             );
           })}
-        </nav>
+        </motion.nav>
       </div>
 
       {/* Modals & Drawers */}

@@ -535,77 +535,177 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
         )}
       </section>
 
-      {/* 2. LIVE MY PORTFOLIO MINI-PULSE STRIP (SHOWN WHEN USER HOLDS ASSETS) */}
-      {portfolioSummary.holdings.length > 0 && (
-        <section className="rounded-3xl bg-[#111111] text-white p-4 sm:p-5 shadow-[0_8px_28px_rgba(17,17,17,0.12)] space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-[#5DF591] text-[#111111] flex items-center justify-center shrink-0">
-                <Wallet className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold text-[#94A3B8]">
-                  มูลค่าพอร์ตของคุณ ({portfolioSummary.holdings.length} สินทรัพย์)
+      {/* 2. LIVE MY PORTFOLIO GRAPHIC BENTO STRIP (SHOWN WHEN USER HOLDS ASSETS) */}
+      {portfolioSummary.holdings.length > 0 && (() => {
+        const PORT_COLORS = ['#00C853', '#0EA5E9', '#8B5CF6', '#F59E0B', '#EC4899', '#14B8A6', '#64748B'];
+        const isUp = portfolioSummary.totalUnrealizedPnlTHB >= 0;
+        const isDayUp = portfolioSummary.totalTodayPnlTHB >= 0;
+        const r = 28;
+        const circ = 2 * Math.PI * r;
+        let accPct = 0;
+        return (
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+            className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_16px_rgba(17,17,17,0.03)] space-y-4"
+          >
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+              {/* Left (5 cols): Graphic Mini SVG Donut + Total Value & Live P&L */}
+              <div className="lg:col-span-5 flex items-center gap-4 min-w-0">
+                <div
+                  onClick={onOpenPortfolio}
+                  className="relative w-[76px] h-[76px] shrink-0 flex items-center justify-center cursor-pointer group"
+                  title="เปิดหน้าพอร์ตการลงทุนของฉัน"
+                >
+                  <svg width="76" height="76" viewBox="0 0 76 76" className="-rotate-90 block">
+                    <circle
+                      cx="38"
+                      cy="38"
+                      r={r}
+                      fill="none"
+                      stroke="var(--kairo-svg-track)"
+                      strokeWidth="9"
+                    />
+                    {portfolioSummary.holdings.map((h, i) => {
+                      const pct = Math.max(1, h.weightPct);
+                      const segLen = (pct / 100) * circ;
+                      const dashArray = `${Math.max(1.5, segLen - 1.5)} ${circ}`;
+                      const dashOffset = -((accPct / 100) * circ);
+                      accPct += pct;
+                      return (
+                        <circle
+                          key={h.assetId}
+                          cx="38"
+                          cy="38"
+                          r={r}
+                          fill="none"
+                          stroke={PORT_COLORS[i % PORT_COLORS.length]}
+                          strokeWidth="9"
+                          strokeDasharray={dashArray}
+                          strokeDashoffset={dashOffset}
+                          className="transition-all duration-300 group-hover:opacity-90"
+                        />
+                      );
+                    })}
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span className="text-sm font-black text-[#111111] tabular-nums leading-none">
+                      {portfolioSummary.holdings.length}
+                    </span>
+                    <span className="text-[9px] font-bold text-[#64748B] mt-0.5">ตัว</span>
+                  </div>
                 </div>
-                <div className="flex items-baseline gap-2.5 flex-wrap">
-                  <span className="text-xl sm:text-2xl font-black text-white tabular-nums tracking-tight">
-                    {formatCurrency(portfolioSummary.totalValueTHB, 'THB', 0, 0)}
-                  </span>
-                  <span
-                    className={`text-xs font-extrabold px-2 py-0.5 rounded-full tabular-nums ${
-                      portfolioSummary.totalUnrealizedPnlTHB >= 0
-                        ? 'bg-[#5DF591]/20 text-[#5DF591]'
-                        : 'bg-[#EB3B5A]/20 text-[#FDA4AF]'
-                    }`}
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-[#009939]">
+                    <Wallet className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">พอร์ตของฉัน • เรียลไทม์</span>
+                  </div>
+                  <div className="flex items-baseline gap-2 flex-wrap mt-0.5">
+                    <span className="text-2xl sm:text-[26px] font-black text-[#111111] tabular-nums tracking-tight leading-tight">
+                      {formatCurrency(portfolioSummary.totalValueTHB, 'THB', 0, 0)}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full tabular-nums ${
+                        isUp
+                          ? 'bg-[#E8FBF0] text-[#009939]'
+                          : 'bg-[#FFF0F2] text-[#E11D48]'
+                      }`}
+                    >
+                      {isUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                      {isUp ? '+' : ''}
+                      {formatCurrency(portfolioSummary.totalUnrealizedPnlTHB, 'THB', 0, 0)} ({formatPercent(portfolioSummary.totalUnrealizedPnlPct)})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] font-bold text-[#64748B] mt-1 flex-wrap tabular-nums">
+                    <span>
+                      ต้นทุน {formatCurrency(portfolioSummary.totalCostTHB, 'THB', 0, 0)}
+                    </span>
+                    <span className="opacity-40">•</span>
+                    <span className={isDayUp ? 'text-[#009939]' : 'text-[#E11D48]'}>
+                      วันนี้ {isDayUp ? '+' : ''}
+                      {formatCurrency(portfolioSummary.totalTodayPnlTHB, 'THB', 0, 0)} ({formatPercent(portfolioSummary.totalTodayPnlPct)})
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right (7 cols): Segmented Allocation Bar + Quick Manage CTA */}
+              <div className="lg:col-span-7 flex flex-col gap-2.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-extrabold text-[#64748B]">
+                    สัดส่วนสินทรัพย์ในพอร์ต ({portfolioSummary.usdExposurePct.toFixed(0)}% USD • {portfolioSummary.thbExposurePct.toFixed(0)}% THB)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenPortfolio}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#111111] hover:bg-[#262626] text-white text-[11px] font-extrabold transition cursor-pointer shrink-0"
                   >
-                    {portfolioSummary.totalUnrealizedPnlTHB >= 0 ? '+' : ''}
-                    {formatCurrency(portfolioSummary.totalUnrealizedPnlTHB, 'THB', 0, 0)} (
-                    {formatPercent(portfolioSummary.totalUnrealizedPnlPct)})
-                  </span>
+                    <span>จัดการพอร์ต</span>
+                    <ChevronRight className="w-3.5 h-3.5 text-[#5DF591]" />
+                  </button>
+                </div>
+
+                {/* Proportional Color-Coded Allocation Track */}
+                <div className="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[#EAEFF5]">
+                  {portfolioSummary.holdings.map((h, i) => (
+                    <div
+                      key={h.assetId}
+                      style={{
+                        width: `${Math.max(2, h.weightPct)}%`,
+                        backgroundColor: PORT_COLORS[i % PORT_COLORS.length],
+                      }}
+                      title={`${h.symbol}: ${h.weightPct.toFixed(1)}%`}
+                      className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-500"
+                    />
+                  ))}
+                </div>
+
+                {/* Clickable Held Asset Mini Graphic Cards */}
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                  {portfolioSummary.holdings.slice(0, 8).map((h, i) => {
+                    const isPos = h.unrealizedPnlPct >= 0;
+                    const color = PORT_COLORS[i % PORT_COLORS.length];
+                    return (
+                      <motion.button
+                        key={h.assetId}
+                        type="button"
+                        whileHover={{ y: -2, scale: 1.02 }}
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => {
+                          if (h.liveAsset) {
+                            onSelectAsset(h.liveAsset);
+                          } else {
+                            onOpenPortfolio();
+                          }
+                        }}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#FAFBFD] hover:bg-[#F1F5F9] border border-[#EAEEF4] text-xs font-extrabold transition cursor-pointer shrink-0 tabular-nums"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: color }}
+                        />
+                        <span className="text-[#111111] font-black">{h.symbol}</span>
+                        <span className="text-[10.5px] text-[#64748B] font-bold">
+                          {h.weightPct.toFixed(0)}%
+                        </span>
+                        <span
+                          className={`text-[11px] font-black ${
+                            isPos ? 'text-[#009939]' : 'text-[#E11D48]'
+                          }`}
+                        >
+                          {formatPercent(h.unrealizedPnlPct)}
+                        </span>
+                      </motion.button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={onOpenPortfolio}
-              className="self-start sm:self-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-extrabold text-[#5DF591] transition cursor-pointer shrink-0"
-            >
-              <span>จัดการพอร์ต</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Clickable Held Asset Quick Chips */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-            {portfolioSummary.holdings.slice(0, 8).map((h) => {
-              const isPos = h.unrealizedPnlPct >= 0;
-              return (
-                <button
-                  key={h.assetId}
-                  type="button"
-                  onClick={() => {
-                    if (h.liveAsset) {
-                      onSelectAsset(h.liveAsset);
-                    } else {
-                      onOpenPortfolio();
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-extrabold transition cursor-pointer shrink-0 tabular-nums"
-                >
-                  <span className="text-white">{h.symbol}</span>
-                  <span className="text-[#94A3B8] font-bold">
-                    {formatCurrency(h.marketValueTHB, 'THB', 0, 0)}
-                  </span>
-                  <span className={isPos ? 'text-[#5DF591]' : 'text-[#FDA4AF]'}>
-                    {formatPercent(h.unrealizedPnlPct)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+          </motion.section>
+        );
+      })()}
 
       {/* 3. PRO VISUAL COMMAND STRIP: GLOBAL MARKET PULSE + INTERACTIVE SIGNAL RADAR */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

@@ -89,6 +89,7 @@ interface StockDetailSheetProps {
   onToggleStar: () => void;
   onSaveCostNote: (cost: number | null) => void;
   onOpenCreateAlert: () => void;
+  onQuickSetPlanAlerts?: (tp1: number, sl: number) => void;
 }
 
 function timeframeToHorizon(tf: Timeframe): TradeHorizon {
@@ -195,6 +196,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   onToggleStar,
   onSaveCostNote,
   onOpenCreateAlert,
+  onQuickSetPlanAlerts,
 }) => {
   const [timeframe, setTimeframe] = useState<Timeframe>('3M');
   const [selectedHorizon, setSelectedHorizon] = useState<TradeHorizon>('MEDIUM');
@@ -227,17 +229,21 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const [showAllInstitutions, setShowAllInstitutions] = useState<boolean>(false);
   const [showCostForm, setShowCostForm] = useState<boolean>(Boolean(savedCost));
 
-  const [divCalcMode, setDivCalcMode] = useState<'BUDGET_THB' | 'SHARES'>('BUDGET_THB');
+  const [divCalcMode, setDivCalcMode] = useState<'BUDGET_THB' | 'SHARES' | 'TARGET_MONTHLY'>('BUDGET_THB');
   const [divCalcInput, setDivCalcInput] = useState<string>('100000');
   const [divIncludeTax, setDivIncludeTax] = useState<boolean>(true);
   const [divHistoryRange, setDivHistoryRange] = useState<'1Y' | '3Y' | '5Y' | 'ALL'>('3Y');
 
   const [costInput, setCostInput] = useState<string>(savedCost ? String(savedCost) : '');
-  const [planBudgetTHB, setPlanBudgetTHB] = useState<string>('10000');
+  const [planBudgetTHB, setPlanBudgetTHB] = useState<string>('30000');
+  const [stockSimMode, setStockSimMode] = useState<'LUMP' | 'DCA'>('LUMP');
+  const [stockTranches, setStockTranches] = useState<1 | 2 | 3>(2);
+  const [stockDcaYears, setStockDcaYears] = useState<number>(5);
   const [fxRiskPct, setFxRiskPct] = useState<number>(1);
   const [fxLeverage, setFxLeverage] = useState<number>(100);
   const [fxSplitOrders, setFxSplitOrders] = useState<number>(2);
   const [copiedPlan, setCopiedPlan] = useState<boolean>(false);
+  const [quickAlertDone, setQuickAlertDone] = useState<boolean>(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const tfAbortRef = useRef<AbortController | null>(null);
@@ -395,7 +401,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     }
   };
 
-  // Real-time 3-second live quote polling
+  // TradingView-speed real-time live quote engine (WebSocket for Crypto + sub-second fast-path for FX/Gold/Stocks)
   const [liveExtQuote, setLiveExtQuote] = useState<{
     price: number | null;
     changePercent: number | null;
@@ -410,48 +416,115 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
 
   useEffect(() => {
     setLiveExtQuote(null);
-    const isUSAsset = asset.category === 'US_STOCK' || asset.category === 'US_ETF';
-    const is24HMarket =
-      asset.category === 'GOLD' || asset.category === 'FOREX' || asset.category === 'CRYPTO';
-    const isActiveSession =
-      asset.session === 'OPEN' ||
-      asset.session === 'PRE_MARKET' ||
-      asset.session === 'POST_MARKET';
-    if (!isActiveSession && !isUSAsset && !is24HMarket) {
-      return;
-    }
-
     let cancelled = false;
     let inFlight = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
-    const intervalMs = isActiveSession || is24HMarket ? 1000 : 2000;
+    let ws: WebSocket | null = null;
+    let wsConnected = false;
+    let tickCount = 0;
 
+    const isCrypto = asset.category === 'CRYPTO';
+    const isSpotFast =
+      asset.category === 'FOREX' ||
+      asset.id === 'OANDA:XAUUSD' ||
+      asset.id === 'OANDA:XAGUSD';
+    const intervalMs = isCrypto ? 1000 : isSpotFast ? 500 : 750;
+    const pxDec =
+      asset.priceDecimals ??
+      (asset.category === 'FOREX'
+        ? asset.price > 20
+          ? 3
+          : 5
+        : asset.price >= 100
+        ? 2
+        : asset.price >= 1
+        ? 3
+        : 5);
+
+    // 1) Direct per-symbol Binance WebSocket for Crypto (true sub-second TradingView speed!)
+    if (isCrypto) {
+      const bSymLower = `${asset.symbol.replace(/USD$/i, '').toLowerCase()}usdt`;
+      let lastWsApply = 0;
+      try {
+        ws = new WebSocket(`wss://stream.binance.com:9443/ws/${bSymLower}@miniTicker`);
+        ws.onopen = () => {
+          wsConnected = true;
+        };
+        ws.onmessage = (ev) => {
+          if (cancelled || document.hidden) return;
+          const now = Date.now();
+          if (now - lastWsApply < 200) return;
+          try {
+            const row = JSON.parse(ev.data);
+            const c = parseFloat(row?.c);
+            const o = parseFloat(row?.o);
+            if (!Number.isFinite(c) || c <= 0) return;
+            lastWsApply = now;
+            const px = Number(c.toFixed(pxDec));
+            const chg =
+              Number.isFinite(o) && o > 0
+                ? Number((((c - o) / o) * 100).toFixed(2))
+                : null;
+            setLiveExtQuote((prev) => {
+              if (prev && prev.price === px && (chg === null || prev.changePercent === chg)) {
+                return prev;
+              }
+              return {
+                price: px,
+                changePercent: chg ?? prev?.changePercent ?? null,
+                preMarketPrice: null,
+                preMarketChangePct: null,
+                postMarketPrice: null,
+                postMarketChangePct: null,
+                overnightPrice: null,
+                overnightChangePct: null,
+                updatedAt: new Date().toISOString(),
+              };
+            });
+          } catch {}
+        };
+        ws.onclose = () => {
+          wsConnected = false;
+        };
+        ws.onerror = () => {
+          wsConnected = false;
+        };
+      } catch {}
+    }
+
+    // 2) Sub-second / per-second fast-path HTTP tick loop (FX/Gold ~500ms, Stocks/ETFs ~750ms, Crypto fallback)
     const poll = async () => {
       if (cancelled) return;
-      if (inFlight || document.hidden) {
+      if (inFlight || document.hidden || (isCrypto && wsConnected)) {
         timerId = setTimeout(poll, intervalMs);
         return;
       }
       inFlight = true;
       const tStart = Date.now();
+      const useFast = isSpotFast || (tickCount > 0 && tickCount % 8 !== 0);
+      tickCount += 1;
       try {
         const r = await apiFetch(
-          `/api/universe/live-quote?id=${encodeURIComponent(asset.id)}&_ts=${Date.now()}`,
+          `/api/universe/live-quote?id=${encodeURIComponent(asset.id)}${useFast ? '&fast=1' : ''}&_ts=${Date.now()}`,
           { cache: 'no-store' }
         );
         if (r.ok && !cancelled) {
           const d = await r.json();
-          setLiveExtQuote({
-            price: typeof d.price === 'number' && d.price > 0 ? d.price : null,
-            changePercent: typeof d.changePercent === 'number' ? d.changePercent : null,
-            preMarketPrice: d.preMarketPrice ?? null,
-            preMarketChangePct: d.preMarketChangePct ?? null,
-            postMarketPrice: d.postMarketPrice ?? null,
-            postMarketChangePct: d.postMarketChangePct ?? null,
-            overnightPrice: d.overnightPrice ?? null,
-            overnightChangePct: d.overnightChangePct ?? null,
+          setLiveExtQuote((prev) => ({
+            price: typeof d.price === 'number' && d.price > 0 ? d.price : prev?.price ?? null,
+            changePercent:
+              typeof d.changePercent === 'number' ? d.changePercent : prev?.changePercent ?? null,
+            preMarketPrice: d.preMarketPrice ?? (useFast ? prev?.preMarketPrice ?? null : null),
+            preMarketChangePct:
+              d.preMarketChangePct ?? (useFast ? prev?.preMarketChangePct ?? null : null),
+            postMarketPrice: d.postMarketPrice ?? (useFast ? prev?.postMarketPrice ?? null : null),
+            postMarketChangePct:
+              d.postMarketChangePct ?? (useFast ? prev?.postMarketChangePct ?? null : null),
+            overnightPrice: d.overnightPrice ?? (useFast ? prev?.overnightPrice ?? null : null),
+            overnightChangePct:
+              d.overnightChangePct ?? (useFast ? prev?.overnightChangePct ?? null : null),
             updatedAt: d.updatedAt ?? new Date().toISOString(),
-          });
+          }));
         }
       } catch {
         // ignore transient errors
@@ -459,7 +532,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
         inFlight = false;
         if (!cancelled) {
           const elapsed = Date.now() - tStart;
-          timerId = setTimeout(poll, Math.max(200, intervalMs - elapsed));
+          timerId = setTimeout(poll, Math.max(120, intervalMs - elapsed));
         }
       }
     };
@@ -476,8 +549,11 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       cancelled = true;
       if (timerId) clearTimeout(timerId);
       document.removeEventListener('visibilitychange', onVis);
+      try {
+        ws?.close();
+      } catch {}
     };
-  }, [asset.id, asset.session, asset.category]);
+  }, [asset.id, asset.symbol, asset.category]);
 
   const liveMainPrice = liveExtQuote?.price ?? asset.price;
   const liveMainChangePct = liveExtQuote?.changePercent ?? asset.changePercent;
@@ -663,8 +739,10 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   // Real merged market metrics (every field sourced strictly from live feeds)
   const mOpen = marketSnapshot?.open ?? asset.openPrice ?? null;
   const mPrevClose = marketSnapshot?.prevClose ?? null;
-  const mDayLow = marketSnapshot?.dayLow ?? asset.dayLow ?? null;
-  const mDayHigh = marketSnapshot?.dayHigh ?? asset.dayHigh ?? null;
+  const rawDayLow = marketSnapshot?.dayLow ?? asset.dayLow ?? null;
+  const rawDayHigh = marketSnapshot?.dayHigh ?? asset.dayHigh ?? null;
+  const mDayLow = rawDayLow !== null && liveMainPrice > 0 ? Math.min(rawDayLow, liveMainPrice) : rawDayLow;
+  const mDayHigh = rawDayHigh !== null && liveMainPrice > 0 ? Math.max(rawDayHigh, liveMainPrice) : rawDayHigh;
   const m52Low = marketSnapshot?.week52Low ?? asset.low52w;
   const m52High = marketSnapshot?.week52High ?? asset.high52w;
   const mCap = marketSnapshot?.marketCap ?? asset.marketCap;
@@ -1689,233 +1767,461 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               )}
             </section>
 
-            {/* 5B. Visual Dividend Card + SVG Bar Chart (Non-Forex) */}
+            {/* 5B. Redesigned Interactive Dividend & Passive Income Calculator (Non-Forex) */}
             {!isForex && (
               <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-4">
+                {/* Header */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-2xl bg-[#E8FBF0] text-[#009939] flex items-center justify-center shrink-0">
                       <Coins className="w-4 h-4" />
                     </div>
-                    <div>
-                      <h3 className="text-sm font-black text-[#111111]">เงินปันผล (XD)</h3>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-black text-[#111111] truncate">
+                        คำนวณเงินปันผล (XD)
+                      </h3>
                       {dividendReport && (
-                        <p className="text-[11px] font-semibold text-[#64748B]">
+                        <p className="text-[11px] font-semibold text-[#64748B] truncate">
                           {dividendReport.paysDividend
                             ? dividendReport.frequencyThai
-                            : 'ไม่จ่ายเงินปันผล'}
+                            : 'สินทรัพย์นี้ไม่จ่ายเงินปันผลเป็นเงินสด'}
                         </p>
                       )}
                     </div>
                   </div>
                   {dividendReport?.paysDividend && dividendReport.divYieldPct !== null && (
-                    <span className="text-sm font-black px-3 py-1 rounded-full bg-[#E8FBF0] text-[#009939] tabular-nums">
-                      {dividendReport.divYieldPct}%
+                    <span className="text-xs sm:text-sm font-black px-3 py-1 rounded-full bg-[#E8FBF0] text-[#009939] tabular-nums shrink-0">
+                      Yield {dividendReport.divYieldPct}%
                     </span>
                   )}
                 </div>
 
                 {!dividendReport ? (
-                  <div className="py-6 flex items-center justify-center">
+                  <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#64748B]">
                     <Loader2 className="w-4 h-4 animate-spin text-[#00B843]" />
+                    <span>กำลังโหลดข้อมูลปันผลจริง...</span>
                   </div>
                 ) : !dividendReport.paysDividend ? (
                   <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 text-[13px] font-semibold text-[#64748B] leading-relaxed">
-                    {displaySymbol} เน้นนำกำไรกลับไปลงทุนเพื่อการเติบโตของราคา จึงไม่จ่ายปันผลเป็นเงินสด
+                    {displaySymbol} เน้นนำกำไรกลับไปลงทุนเพื่อการเติบโตของราคา (Growth) จึงไม่มีการจ่ายปันผลเป็นเงินสด
                   </div>
-                ) : (
-                  <div className="space-y-3.5">
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="rounded-2xl bg-[#EEFCF3] p-2.5 text-center">
-                        <div className="text-[10px] font-bold text-[#008531]">ปันผล/ปี</div>
-                        <div className="text-xs font-black text-[#111111] mt-0.5 tabular-nums">
-                          {dividendReport.annualDividendPerShare !== null
-                            ? formatCurrency(dividendReport.annualDividendPerShare, asset.currency)
-                            : '—'}
+                ) : (() => {
+                  const rawInput = Math.max(0, parseFloat(divCalcInput) || 0);
+                  const dps = dividendReport.annualDividendPerShare ?? 0;
+                  const yieldPct = dividendReport.divYieldPct ?? (liveMainPrice > 0 ? (dps / liveMainPrice) * 100 : 0);
+                  const taxRate = asset.currency === 'USD' ? 0.15 : 0.1;
+                  const taxMult = divIncludeTax ? 1 - taxRate : 1;
+                  const thbPerUnit = asset.currency === 'USD' ? Math.max(1, fxRate) : 1;
+                  const dpsNetTHB = dps * thbPerUnit * taxMult;
+                  const payoutsPerYear = Math.max(1, dividendReport.payoutsPerYear || 4);
+
+                  // Compute shares, invested THB, and annual net dividend across 3 modes
+                  let calcShares = 0;
+                  let calcInvestTHB = 0;
+                  let calcAnnualNetTHB = 0;
+
+                  if (divCalcMode === 'BUDGET_THB') {
+                    calcInvestTHB = rawInput;
+                    calcShares = liveMainPrice > 0 ? (rawInput / thbPerUnit) / liveMainPrice : 0;
+                    calcAnnualNetTHB = calcShares * dpsNetTHB;
+                  } else if (divCalcMode === 'SHARES') {
+                    calcShares = rawInput;
+                    calcInvestTHB = rawInput * liveMainPrice * thbPerUnit;
+                    calcAnnualNetTHB = calcShares * dpsNetTHB;
+                  } else {
+                    // TARGET_MONTHLY: user wants X THB/month passive income
+                    calcAnnualNetTHB = rawInput * 12;
+                    calcShares = dpsNetTHB > 0 ? calcAnnualNetTHB / dpsNetTHB : 0;
+                    calcInvestTHB = calcShares * liveMainPrice * thbPerUnit;
+                  }
+
+                  const calcMonthlyNetTHB = calcAnnualNetTHB / 12;
+                  const calcPerPayoutTHB = calcAnnualNetTHB / payoutsPerYear;
+                  const netYieldPct = yieldPct * taxMult;
+
+                  // 5-Year DRIP Compounding Preview (reinvesting net dividends annually)
+                  const dripRate = Math.max(0.002, netYieldPct / 100);
+                  const dripYears = [1, 2, 3, 4, 5].map((yr) => {
+                    const mult = Math.pow(1 + dripRate, yr - 1);
+                    return {
+                      yr,
+                      annualTHB: calcAnnualNetTHB * mult,
+                    };
+                  });
+                  const maxDrip = Math.max(1, ...dripYears.map((d) => d.annualTHB));
+
+                  const cutoffSec =
+                    divHistoryRange === '1Y'
+                      ? Date.now() / 1000 - 365 * 86400
+                      : divHistoryRange === '3Y'
+                      ? Date.now() / 1000 - 3 * 365 * 86400
+                      : divHistoryRange === '5Y'
+                      ? Date.now() / 1000 - 5 * 365 * 86400
+                      : 0;
+                  const histFiltered = dividendReport.history.filter(
+                    (h) => h.exDateTs >= cutoffSec
+                  );
+
+                  const quickPresets =
+                    divCalcMode === 'BUDGET_THB'
+                      ? [
+                          { label: '฿10k', val: 10000 },
+                          { label: '฿50k', val: 50000 },
+                          { label: '฿100k', val: 100000 },
+                          { label: '฿500k', val: 500000 },
+                          { label: '฿1M', val: 1000000 },
+                        ]
+                      : divCalcMode === 'SHARES'
+                      ? [
+                          { label: '10 หุ้น', val: 10 },
+                          { label: '50 หุ้น', val: 50 },
+                          { label: '100 หุ้น', val: 100 },
+                          { label: '500 หุ้น', val: 500 },
+                        ]
+                      : [
+                          { label: '฿1k/ด.', val: 1000 },
+                          { label: '฿3k/ด.', val: 3000 },
+                          { label: '฿5k/ด.', val: 5000 },
+                          { label: '฿10k/ด.', val: 10000 },
+                        ];
+
+                  const payoutHealth =
+                    dividendReport.payoutRatioPct === null
+                      ? null
+                      : dividendReport.payoutRatioPct <= 60
+                      ? { label: 'ปลอดภัย', color: 'text-[#009939]' }
+                      : dividendReport.payoutRatioPct <= 85
+                      ? { label: 'ปานกลาง', color: 'text-[#D97706]' }
+                      : { label: 'จ่ายสูง', color: 'text-[#E11D48]' };
+
+                  return (
+                    <div className="space-y-4">
+                      {/* 3 Clean Summary Metrics */}
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2.5 text-center">
+                          <div className="text-[10px] font-bold text-[#008531]">ปันผล/หุ้นต่อปี</div>
+                          <div className="text-xs sm:text-sm font-black text-[#111111] mt-0.5 tabular-nums">
+                            {dividendReport.annualDividendPerShare !== null
+                              ? formatCurrency(dividendReport.annualDividendPerShare, asset.currency, 2, 3)
+                              : '—'}
+                          </div>
+                        </div>
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-2.5 text-center">
+                          <div className="text-[10px] font-bold text-[#64748B]">Payout Ratio</div>
+                          <div className="text-xs sm:text-sm font-black text-[#111111] mt-0.5 tabular-nums">
+                            {dividendReport.payoutRatioPct !== null
+                              ? `${dividendReport.payoutRatioPct}%`
+                              : '—'}
+                          </div>
+                          {payoutHealth && (
+                            <div className={`text-[9.5px] font-extrabold ${payoutHealth.color}`}>
+                              {payoutHealth.label}
+                            </div>
+                          )}
+                        </div>
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-2.5 text-center">
+                          <div className="text-[10px] font-bold text-[#64748B]">จ่ายล่าสุด (XD)</div>
+                          <div className="text-xs sm:text-sm font-black text-[#009939] mt-0.5 tabular-nums">
+                            {dividendReport.lastAmount !== null
+                              ? formatCurrency(dividendReport.lastAmount, asset.currency, 2, 3)
+                              : '—'}
+                          </div>
                         </div>
                       </div>
-                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-2.5 text-center">
-                        <div className="text-[10px] font-bold text-[#64748B]">Payout</div>
-                        <div className="text-xs font-black text-[#111111] mt-0.5 tabular-nums">
-                          {dividendReport.payoutRatioPct !== null
-                            ? `${dividendReport.payoutRatioPct}%`
-                            : '—'}
-                        </div>
-                      </div>
-                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-2.5 text-center">
-                        <div className="text-[10px] font-bold text-[#64748B]">ล่าสุด</div>
-                        <div className="text-xs font-black text-[#009939] mt-0.5 tabular-nums">
-                          {dividendReport.lastAmount !== null
-                            ? formatCurrency(dividendReport.lastAmount, asset.currency, 2, 3)
-                            : '—'}
-                        </div>
-                      </div>
-                    </div>
 
-                    {/* Visual Dividend Bar Chart */}
-                    {dividendReport.history.length > 0 && (
-                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3">
-                        <DividendBarChartSVG
-                          history={dividendReport.history}
-                          currency={asset.currency}
-                        />
-                      </div>
-                    )}
-
-                    {/* Collapsible Interactive Dividend Calculator & Raw XD Table */}
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => setShowDivTools((v) => !v)}
-                        className="w-full py-2 px-3 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] flex items-center justify-between text-xs font-extrabold text-[#334155] transition cursor-pointer"
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <Calculator className="w-3.5 h-3.5 text-[#00B843]" />
-                          <span>คำนวณเงินปันผล & ประวัติ XD</span>
-                        </span>
-                        <ChevronDown
-                          className={`w-4 h-4 transition-transform ${
-                            showDivTools ? 'rotate-180' : ''
-                          }`}
-                        />
-                      </button>
-
-                      <AnimatePresence initial={false}>
-                        {showDivTools && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            className="overflow-hidden"
-                          >
-                            {(() => {
-                              const val = Math.max(0, parseFloat(divCalcInput) || 0);
-                              const shares =
+                      {/* Always-Visible Interactive Dividend Calculator */}
+                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 space-y-3">
+                        {/* 3-Mode Selector + Tax Toggle */}
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="inline-flex bg-white rounded-full p-0.5 border border-[#EAEEF4]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDivCalcMode('BUDGET_THB');
+                                setDivCalcInput('100000');
+                              }}
+                              className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
                                 divCalcMode === 'BUDGET_THB'
-                                  ? liveMainPrice > 0
-                                    ? (asset.currency === 'USD'
-                                        ? val / Math.max(1, fxRate)
-                                        : val) / liveMainPrice
-                                    : 0
-                                  : val;
-                              const dps = dividendReport.annualDividendPerShare ?? 0;
-                              const taxMult = divIncludeTax
-                                ? asset.currency === 'USD'
-                                  ? 0.85
-                                  : 0.9
-                                : 1;
-                              const annualTHB =
-                                shares * dps * (asset.currency === 'USD' ? fxRate : 1) * taxMult;
-                              const cutoffSec =
-                                divHistoryRange === '1Y'
-                                  ? Date.now() / 1000 - 365 * 86400
-                                  : divHistoryRange === '3Y'
-                                  ? Date.now() / 1000 - 3 * 365 * 86400
-                                  : divHistoryRange === '5Y'
-                                  ? Date.now() / 1000 - 5 * 365 * 86400
-                                  : 0;
-                              const histFiltered = dividendReport.history.filter(
-                                (h) => h.exDateTs >= cutoffSec
-                              );
+                                  ? 'bg-[#111111] text-white'
+                                  : 'text-[#64748B] hover:text-[#111111]'
+                              }`}
+                            >
+                              ใส่เงิน (฿)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDivCalcMode('SHARES');
+                                setDivCalcInput(holding ? String(Math.max(1, Math.round(holding.shares))) : '100');
+                              }}
+                              className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
+                                divCalcMode === 'SHARES'
+                                  ? 'bg-[#111111] text-white'
+                                  : 'text-[#64748B] hover:text-[#111111]'
+                              }`}
+                            >
+                              จำนวนหุ้น
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDivCalcMode('TARGET_MONTHLY');
+                                setDivCalcInput('3000');
+                              }}
+                              className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
+                                divCalcMode === 'TARGET_MONTHLY'
+                                  ? 'bg-[#5DF591] text-[#111111]'
+                                  : 'text-[#64748B] hover:text-[#111111]'
+                              }`}
+                            >
+                              ตั้งเป้า/เดือน
+                            </button>
+                          </div>
 
-                              return (
-                                <div className="mt-2.5 space-y-3">
-                                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-2.5 text-xs">
-                                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                                      <div className="inline-flex bg-white rounded-full p-0.5 border border-[#E2E7EE]">
+                          <label className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-[#64748B] cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={divIncludeTax}
+                              onChange={(e) => setDivIncludeTax(e.target.checked)}
+                              className="accent-[#00C853] rounded"
+                            />
+                            <span>หักภาษี {asset.currency === 'USD' ? '15%' : '10%'}</span>
+                          </label>
+                        </div>
+
+                        {/* Quick Chips + Input */}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {quickPresets.map((p) => (
+                            <button
+                              key={p.val}
+                              type="button"
+                              onClick={() => setDivCalcInput(String(p.val))}
+                              className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
+                                Number(divCalcInput) === p.val
+                                  ? 'bg-[#111111] text-white'
+                                  : 'bg-white border border-[#EAEEF4] text-[#64748B] hover:text-[#111111]'
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                          {holding && holding.shares > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDivCalcMode('SHARES');
+                                setDivCalcInput(String(Number(holding.shares.toFixed(4))));
+                              }}
+                              className="px-2.5 py-1 rounded-full text-[10.5px] font-extrabold bg-[#E8FBF0] text-[#009939] cursor-pointer"
+                            >
+                              ใช้พอร์ตฉัน ({formatShares(holding.shares)})
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 bg-white rounded-2xl border border-[#EAEEF4] px-3.5 py-2">
+                          <span className="text-xs font-black text-[#64748B] shrink-0">
+                            {divCalcMode === 'BUDGET_THB'
+                              ? 'งบลงทุน ฿'
+                              : divCalcMode === 'SHARES'
+                              ? 'ถืออยู่'
+                              : 'เป้าปันผล ฿'}
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={divCalcInput}
+                            onChange={(e) => setDivCalcInput(e.target.value)}
+                            className="w-full bg-transparent text-sm font-black text-[#111111] tabular-nums focus:outline-none"
+                          />
+                          <span className="text-[11px] font-bold text-[#64748B] shrink-0">
+                            {divCalcMode === 'SHARES'
+                              ? 'หุ้น'
+                              : divCalcMode === 'TARGET_MONTHLY'
+                              ? '/ เดือน'
+                              : 'บาท'}
+                          </span>
+                        </div>
+
+                        {/* Result Highlight Cards */}
+                        {divCalcMode === 'TARGET_MONTHLY' ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-3">
+                              <div className="text-[10px] font-bold text-[#008531]">
+                                ต้องใช้เงินลงทุนประมาณ
+                              </div>
+                              <div className="text-base font-black text-[#111111] mt-0.5 tabular-nums">
+                                ฿{Math.round(calcInvestTHB).toLocaleString()}
+                              </div>
+                              <div className="text-[10px] font-bold text-[#008531] mt-0.5 tabular-nums">
+                                ≈ {formatShares(calcShares)} หุ้น
+                              </div>
+                            </div>
+                            <div className="rounded-2xl bg-white border border-[#EAEEF4] p-3">
+                              <div className="text-[10px] font-bold text-[#64748B]">
+                                ปันผลสุทธิรวมต่อปี
+                              </div>
+                              <div className="text-base font-black text-[#009939] mt-0.5 tabular-nums">
+                                ฿{Math.round(calcAnnualNetTHB).toLocaleString()}
+                              </div>
+                              <div className="text-[10px] font-bold text-[#64748B] mt-0.5 tabular-nums">
+                                Yield สุทธิ {netYieldPct.toFixed(2)}%
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-3 gap-2">
+                            <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2.5">
+                              <div className="text-[10px] font-bold text-[#008531]">รับสุทธิ / ปี</div>
+                              <div className="text-sm font-black text-[#009939] mt-0.5 tabular-nums">
+                                ฿{Math.round(calcAnnualNetTHB).toLocaleString()}
+                              </div>
+                              <div className="text-[9.5px] font-bold text-[#008531] tabular-nums">
+                                {netYieldPct.toFixed(2)}% สุทธิ
+                              </div>
+                            </div>
+                            <div className="rounded-2xl bg-white border border-[#EAEEF4] p-2.5">
+                              <div className="text-[10px] font-bold text-[#64748B]">เฉลี่ย / เดือน</div>
+                              <div className="text-sm font-black text-[#111111] mt-0.5 tabular-nums">
+                                ฿{Math.round(calcMonthlyNetTHB).toLocaleString()}
+                              </div>
+                              <div className="text-[9.5px] font-bold text-[#64748B] tabular-nums">
+                                {formatShares(calcShares)} หุ้น
+                              </div>
+                            </div>
+                            <div className="rounded-2xl bg-white border border-[#EAEEF4] p-2.5">
+                              <div className="text-[10px] font-bold text-[#64748B]">
+                                ต่อรอบ XD ({payoutsPerYear}x)
+                              </div>
+                              <div className="text-sm font-black text-[#111111] mt-0.5 tabular-nums">
+                                ฿{Math.round(calcPerPayoutTHB).toLocaleString()}
+                              </div>
+                              <div className="text-[9.5px] font-bold text-[#64748B] tabular-nums">
+                                มูลค่า ฿{Math.round(calcInvestTHB).toLocaleString()}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* 5-Year DRIP Compounding Mini Visual Bar Chart */}
+                        {calcAnnualNetTHB > 0 && (
+                          <div className="pt-2 border-t border-[#EAEEF4] space-y-1.5">
+                            <div className="flex items-center justify-between text-[10.5px]">
+                              <span className="font-bold text-[#64748B]">
+                                พลังทบต้นปันผล 5 ปี (DRIP)
+                              </span>
+                              <span className="font-extrabold text-[#009939] tabular-nums">
+                                ปีที่ 5 ≈ ฿{Math.round(dripYears[4].annualTHB).toLocaleString()}/ปี
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1.5 items-end h-12 pt-1">
+                              {dripYears.map((d, i) => {
+                                const hPct = Math.max(28, Math.round((d.annualTHB / maxDrip) * 100));
+                                return (
+                                  <div
+                                    key={d.yr}
+                                    className="flex flex-col items-center gap-0.5 h-full justify-end"
+                                  >
+                                    <motion.div
+                                      initial={{ height: 0 }}
+                                      animate={{ height: `${hPct}%` }}
+                                      transition={{ type: 'spring', stiffness: 260, damping: 24, delay: i * 0.05 }}
+                                      className="w-full rounded-t-lg"
+                                      style={{
+                                        backgroundColor: i === 4 ? '#00C853' : '#5DF591',
+                                        opacity: 0.55 + i * 0.11,
+                                      }}
+                                    />
+                                    <span className="text-[9px] font-bold text-[#64748B]">
+                                      ปี {d.yr}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Historical Dividend Bar Chart */}
+                      {dividendReport.history.length > 0 && (
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3">
+                          <DividendBarChartSVG
+                            history={dividendReport.history}
+                            currency={asset.currency}
+                          />
+                        </div>
+                      )}
+
+                      {/* Collapsible Raw XD History Table */}
+                      {dividendReport.history.length > 0 && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setShowDivTools((v) => !v)}
+                            className="w-full py-2 px-3 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] flex items-center justify-between text-xs font-extrabold text-[#334155] transition cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Calendar className="w-3.5 h-3.5 text-[#00B843]" />
+                              <span>ประวัติวันขึ้น XD ย้อนหลัง ({dividendReport.history.length} รอบ)</span>
+                            </span>
+                            <ChevronDown
+                              className={`w-4 h-4 transition-transform ${
+                                showDivTools ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+
+                          <AnimatePresence initial={false}>
+                            {showDivTools && (
+                              <motion.div
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                className="overflow-hidden"
+                              >
+                                <div className="mt-2.5 space-y-1.5">
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <span className="font-bold text-[#64748B]">ช่วงเวลาย้อนหลัง</span>
+                                    <div className="flex gap-1">
+                                      {(['1Y', '3Y', '5Y', 'ALL'] as const).map((r) => (
                                         <button
+                                          key={r}
                                           type="button"
-                                          onClick={() => setDivCalcMode('BUDGET_THB')}
-                                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${
-                                            divCalcMode === 'BUDGET_THB'
+                                          onClick={() => setDivHistoryRange(r)}
+                                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
+                                            divHistoryRange === r
                                               ? 'bg-[#111111] text-white'
-                                              : 'text-[#64748B]'
+                                              : 'bg-[#F4F6FA] text-[#64748B]'
                                           }`}
                                         >
-                                          งบ (฿)
+                                          {r}
                                         </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setDivCalcMode('SHARES')}
-                                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${
-                                            divCalcMode === 'SHARES'
-                                              ? 'bg-[#111111] text-white'
-                                              : 'text-[#64748B]'
-                                          }`}
-                                        >
-                                          จำนวนหุ้น
-                                        </button>
-                                      </div>
-                                      <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#475569] cursor-pointer">
-                                        <input
-                                          type="checkbox"
-                                          checked={divIncludeTax}
-                                          onChange={(e) => setDivIncludeTax(e.target.checked)}
-                                          className="accent-[#00C853]"
-                                        />
-                                        ภาษี {asset.currency === 'USD' ? '15%' : '10%'}
-                                      </label>
-                                    </div>
-
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      <input
-                                        type="number"
-                                        value={divCalcInput}
-                                        onChange={(e) => setDivCalcInput(e.target.value)}
-                                        className="w-28 px-3 py-1.5 rounded-xl bg-white border border-[#E2E7EE] font-black text-sm text-[#111111]"
-                                      />
-                                      <div className="text-xs font-extrabold text-[#008531]">
-                                        ≈ ฿{Math.round(annualTHB).toLocaleString()}/ปี (฿
-                                        {Math.round(annualTHB / 12).toLocaleString()}/ด.)
-                                      </div>
+                                      ))}
                                     </div>
                                   </div>
-
-                                  {histFiltered.length > 0 && (
-                                    <div className="space-y-1.5">
-                                      <div className="flex items-center justify-between text-[11px]">
-                                        <span className="font-bold text-[#64748B]">ประวัติ XD</span>
-                                        <div className="flex gap-1">
-                                          {(['1Y', '3Y', '5Y', 'ALL'] as const).map((r) => (
-                                            <button
-                                              key={r}
-                                              type="button"
-                                              onClick={() => setDivHistoryRange(r)}
-                                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
-                                                divHistoryRange === r
-                                                  ? 'bg-[#111111] text-white'
-                                                  : 'bg-[#F4F6FA] text-[#64748B]'
-                                              }`}
-                                            >
-                                              {r}
-                                            </button>
-                                          ))}
-                                        </div>
+                                  <div className="divide-y divide-[#F1F5F9] max-h-36 overflow-y-auto text-xs">
+                                    {histFiltered.slice(0, 12).map((row) => (
+                                      <div
+                                        key={row.exDate}
+                                        className="py-1.5 flex justify-between tabular-nums"
+                                      >
+                                        <span className="text-[#64748B]">XD {row.exDate}</span>
+                                        <span className="font-extrabold text-[#009939]">
+                                          {formatCurrency(row.amount, asset.currency, 2, 4)}
+                                        </span>
                                       </div>
-                                      <div className="divide-y divide-[#F1F5F9] max-h-36 overflow-y-auto text-xs">
-                                        {histFiltered.slice(0, 12).map((row) => (
-                                          <div
-                                            key={row.exDate}
-                                            className="py-1.5 flex justify-between tabular-nums"
-                                          >
-                                            <span className="text-[#64748B]">XD {row.exDate}</span>
-                                            <span className="font-extrabold text-[#009939]">
-                                              {formatCurrency(row.amount, asset.currency, 2, 4)}
-                                            </span>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  )}
+                                    ))}
+                                  </div>
                                 </div>
-                              );
-                            })()}
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </section>
             )}
           </div>
@@ -1967,6 +2273,36 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                     );
                   })}
                 </div>
+
+                {onQuickSetPlanAlerts && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.94 }}
+                    onClick={() => {
+                      onQuickSetPlanAlerts(activePlan.takeProfit1, activePlan.stopLoss);
+                      setQuickAlertDone(true);
+                      setTimeout(() => setQuickAlertDone(false), 2600);
+                    }}
+                    title="ตั้งแจ้งเตือนราคาอัตโนมัติที่จุด TP1 และ SL ตามแผน AI"
+                    className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 border text-[11px] font-extrabold transition cursor-pointer shrink-0 ${
+                      quickAlertDone
+                        ? 'bg-[#E8FBF0] border-[#BBF7D0] text-[#009939]'
+                        : 'bg-[#FAFBFD] hover:bg-[#E8FBF0] border-[#EAEEF4] text-[#111111]'
+                    }`}
+                  >
+                    {quickAlertDone ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#009939]" />
+                        <span>ตั้งแล้ว</span>
+                      </>
+                    ) : (
+                      <>
+                        <BellPlus className="w-3.5 h-3.5 text-[#00B843]" />
+                        <span>เตือน TP/SL</span>
+                      </>
+                    )}
+                  </motion.button>
+                )}
 
                 <button
                   type="button"
@@ -2191,7 +2527,13 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               <span className="text-xs font-black text-[#008531] bg-[#E8FBF0] px-2.5 py-1 rounded-full tabular-nums shrink-0">
                 {isForex && fxSizing
                   ? `${fxSizing.totalLots.toFixed(2)} Lot`
-                  : `${formatShares(estShares)} หุ้น`}
+                  : `${formatShares(estShares)} ${
+                      asset.category === 'CRYPTO'
+                        ? asset.symbol.replace(/USD$/i, '')
+                        : asset.category === 'GOLD'
+                        ? 'หน่วย'
+                        : 'หุ้น'
+                    }`}
               </span>
             </div>
 
@@ -2362,60 +2704,374 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                   </div>
                 </div>
               </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {[3000, 10000, 30000, 50000, 100000].map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      onClick={() => setPlanBudgetTHB(String(v))}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer ${
-                        Number(planBudgetTHB) === v
-                          ? 'bg-[#111111] text-white'
-                          : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
-                      }`}
-                    >
-                      ฿{(v / 1000).toFixed(0)}k
-                    </button>
-                  ))}
-                </div>
+            ) : (() => {
+              const budgetVal = Math.max(0, parseFloat(planBudgetTHB) || 0);
+              const thbPerUnit = asset.currency === 'USD' ? Math.max(1, fxRate) : 1;
+              const unitLabel =
+                asset.category === 'CRYPTO'
+                  ? asset.symbol.replace(/USD$/i, '')
+                  : asset.category === 'GOLD'
+                  ? 'หน่วย'
+                  : 'หุ้น';
+              const entryMid = activePlan.entryHigh || liveMainPrice || 1;
+              const tp2ProfitTHB =
+                entryMid > 0 && activePlan.takeProfit2 > entryMid
+                  ? ((activePlan.takeProfit2 - entryMid) / entryMid) * budgetVal
+                  : estProfitTHB * 1.6;
+              const tp1Pct = entryMid > 0 ? ((activePlan.takeProfit1 - entryMid) / entryMid) * 100 : 0;
+              const tp2Pct = entryMid > 0 ? ((activePlan.takeProfit2 - entryMid) / entryMid) * 100 : 0;
+              const slPct = entryMid > 0 ? ((activePlan.stopLoss - entryMid) / entryMid) * 100 : 0;
+              const rrRatio = estLossTHB > 0 ? estProfitTHB / estLossTHB : 0;
 
-                <div className="bg-[#FAFBFD] rounded-2xl border border-[#EAEEF4] px-3.5 py-2 flex items-center gap-2">
-                  <span className="text-sm font-black text-[#111111]">฿</span>
-                  <input
-                    type="number"
-                    min="50"
-                    step="500"
-                    value={planBudgetTHB}
-                    onChange={(e) => setPlanBudgetTHB(e.target.value)}
-                    className="w-full bg-transparent text-sm font-black text-[#111111] tabular-nums focus:outline-none"
+              // Dividend synced with current budget (net after 15% US / 10% TH tax)
+              const divYieldPct =
+                dividendReport?.divYieldPct ??
+                (typeof asset.divYield === 'number' && asset.divYield > 0 ? asset.divYield : 0);
+              const taxMult = asset.currency === 'USD' ? 0.85 : 0.9;
+              const estDivAnnualTHB =
+                divYieldPct > 0 ? budgetVal * (divYieldPct / 100) * taxMult : 0;
+
+              // Stock tranche split (1, 2, or 3 entries)
+              const trancheWeights =
+                stockTranches === 1 ? [1] : stockTranches === 2 ? [0.5, 0.5] : [0.4, 0.35, 0.25];
+              const tranchePrices =
+                stockTranches === 1
+                  ? [liveMainPrice]
+                  : stockTranches === 2
+                  ? [liveMainPrice, Math.min(liveMainPrice, activePlan.entryLow || liveMainPrice * 0.97)]
+                  : [
+                      liveMainPrice,
+                      Math.min(liveMainPrice, activePlan.entryHigh || liveMainPrice * 0.98),
+                      Math.min(liveMainPrice, activePlan.entryLow || liveMainPrice * 0.95),
+                    ];
+              const trancheLabels =
+                stockTranches === 1
+                  ? ['ไม้เดียว (ราคาตลาด)']
+                  : stockTranches === 2
+                  ? ['ไม้ที่ 1 (ราคาปัจจุบัน)', 'ไม้ที่ 2 (โซนแนวรับ AI)']
+                  : ['ไม้ที่ 1 (ราคาปัจจุบัน)', 'ไม้ที่ 2 (โซนย่อตัว)', 'ไม้ที่ 3 (แนวรับลึก)'];
+
+              // DCA Projection (conservative realistic 8% p.a. equity/ETF + net dividend yield capped cleanly)
+              const baseAnnualGrowth =
+                asset.category === 'TH_STOCK' || asset.category === 'TH_DR'
+                  ? 0.055
+                  : asset.category === 'GOLD'
+                  ? 0.065
+                  : 0.085;
+              const netDivRate = (divYieldPct / 100) * taxMult;
+              const totalAnnualRate = Math.min(0.15, baseAnnualGrowth + netDivRate);
+              const monthlyRate = totalAnnualRate / 12;
+              const totalMonths = stockDcaYears * 12;
+              const dcaPrincipal = budgetVal * totalMonths;
+              const dcaFutureVal =
+                monthlyRate > 0
+                  ? budgetVal * ((Math.pow(1 + monthlyRate, totalMonths) - 1) / monthlyRate)
+                  : dcaPrincipal;
+              const dcaGain = Math.max(0, dcaFutureVal - dcaPrincipal);
+              const dcaPrincipalPct =
+                dcaFutureVal > 0 ? Math.min(95, Math.max(15, (dcaPrincipal / dcaFutureVal) * 100)) : 100;
+              const dcaEndDivAnnual = dcaFutureVal * netDivRate;
+
+              return (
+                <div className="space-y-3.5">
+                  {/* Mode Switcher: Lump Sum vs Monthly DCA with Sliding Spring Pill */}
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4]">
+                    {(
+                      [
+                        { id: 'LUMP' as const, label: 'ลงทุนก้อนเดียว' },
+                        { id: 'DCA' as const, label: 'DCA รายเดือน' },
+                      ]
+                    ).map((m) => {
+                      const active = stockSimMode === m.id;
+                      return (
+                        <motion.button
+                          key={m.id}
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={() => setStockSimMode(m.id)}
+                          className={`relative py-1.5 rounded-xl text-[11px] font-extrabold transition-colors cursor-pointer ${
+                            active ? 'text-white' : 'text-[#64748B] hover:text-[#111111]'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="kairo-stock-sim-tab"
+                              transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                              className="absolute inset-0 rounded-xl kairo-spring-pill shadow-2xs"
+                            />
+                          )}
+                          <span className="relative z-10">{m.label}</span>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Budget Chips */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(stockSimMode === 'LUMP'
+                      ? [5000, 10000, 30000, 50000, 100000]
+                      : [3000, 5000, 10000, 20000, 30000]
+                    ).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setPlanBudgetTHB(String(v))}
+                        className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
+                          Number(planBudgetTHB) === v
+                            ? 'bg-[#5DF591] text-[#111111]'
+                            : 'bg-[#FAFBFD] border border-[#EAEEF4] text-[#64748B] hover:text-[#111111]'
+                        }`}
+                      >
+                        ฿{(v / 1000).toFixed(0)}k
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Budget Input with Live USD Equivalent */}
+                  <div className="bg-[#FAFBFD] rounded-2xl border border-[#EAEEF4] px-3.5 py-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                      <span className="text-sm font-black text-[#111111]">฿</span>
+                      <input
+                        type="number"
+                        min="50"
+                        step="500"
+                        value={planBudgetTHB}
+                        onChange={(e) => setPlanBudgetTHB(e.target.value)}
+                        className="w-full bg-transparent text-sm font-black text-[#111111] tabular-nums focus:outline-none"
+                      />
+                    </div>
+                    <span className="text-[10.5px] font-bold text-[#64748B] shrink-0 tabular-nums">
+                      {stockSimMode === 'DCA'
+                        ? '/ เดือน'
+                        : asset.currency === 'USD'
+                        ? `≈ $${(budgetVal / thbPerUnit).toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                        : `${formatShares(estShares)} ${unitLabel}`}
+                    </span>
+                  </div>
+
+                  {stockSimMode === 'LUMP' ? (
+                    <>
+                      {/* Tranche Split Selector (1 / 2 / 3 ไม้) */}
+                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-extrabold text-[#111111]">
+                            แผนแบ่งไม้ทยอยซื้อ
+                          </span>
+                          <div className="inline-flex items-center gap-1">
+                            {([1, 2, 3] as const).map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => setStockTranches(cnt)}
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold transition cursor-pointer ${
+                                  stockTranches === cnt
+                                    ? 'bg-[#111111] text-white'
+                                    : 'bg-white border border-[#EAEEF4] text-[#64748B]'
+                                }`}
+                              >
+                                {cnt} ไม้
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {trancheWeights.map((w, idx) => {
+                            const tBudget = budgetVal * w;
+                            const tPrice = tranchePrices[idx] || liveMainPrice || 1;
+                            const tShares = (tBudget / thbPerUnit) / Math.max(0.0001, tPrice);
+                            return (
+                              <div
+                                key={idx}
+                                className="flex items-center justify-between gap-2 rounded-xl bg-white border border-[#EAEEF4] px-2.5 py-1.5 text-[11px] tabular-nums"
+                              >
+                                <span className="font-bold text-[#64748B] truncate">
+                                  {trancheLabels[idx]}
+                                </span>
+                                <span className="font-black text-[#111111] shrink-0">
+                                  ฿{Math.round(tBudget).toLocaleString()}{' '}
+                                  <span className="text-[#009939] font-extrabold">
+                                    ({formatShares(tShares)})
+                                  </span>
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 3 Visual Scenario Tiles: TP1 / TP2 / SL */}
+                      <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
+                        <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2">
+                          <div className="text-[9.5px] font-bold text-[#008531]">เป้าแรก TP1</div>
+                          <div className="text-xs font-black text-[#009939] mt-0.5">
+                            +{formatCurrency(estProfitTHB, 'THB', 0, 0)}
+                          </div>
+                          <div className="text-[9.5px] font-bold text-[#008531]">
+                            {tp1Pct >= 0 ? '+' : ''}
+                            {tp1Pct.toFixed(1)}%
+                          </div>
+                        </div>
+                        <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2">
+                          <div className="text-[9.5px] font-bold text-[#008531]">เป้าหลัก TP2</div>
+                          <div className="text-xs font-black text-[#009939] mt-0.5">
+                            +{formatCurrency(tp2ProfitTHB, 'THB', 0, 0)}
+                          </div>
+                          <div className="text-[9.5px] font-bold text-[#008531]">
+                            {tp2Pct >= 0 ? '+' : ''}
+                            {tp2Pct.toFixed(1)}%
+                          </div>
+                        </div>
+                        <div className="rounded-2xl bg-[#FFF0F2] border border-[#FECDD3] p-2">
+                          <div className="text-[9.5px] font-bold text-[#E11D48]">ตัดขาดทุน SL</div>
+                          <div className="text-xs font-black text-[#E11D48] mt-0.5">
+                            -{formatCurrency(estLossTHB, 'THB', 0, 0)}
+                          </div>
+                          <div className="text-[9.5px] font-bold text-[#E11D48]">
+                            {slPct.toFixed(1)}%
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Visual Green Reward vs Red Risk Split Bar */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[10.5px] font-bold">
+                          <span className="text-[#64748B]">สัดส่วนผลตอบแทนต่อความเสี่ยง</span>
+                          <span className="font-black text-[#111111] tabular-nums">
+                            R:R 1 : {rrRatio.toFixed(1)}
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[#F1F5F9]">
+                          <div
+                            className="bg-[#00C853] h-full transition-all duration-300"
+                            style={{ width: `${rewardBarPct}%` }}
+                          />
+                          <div
+                            className="bg-[#EB3B5A] h-full transition-all duration-300"
+                            style={{ width: `${100 - rewardBarPct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Auto-Synced Dividend Bonus Strip */}
+                      {estDivAnnualTHB > 0 && (
+                        <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] px-3 py-2.5 flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Coins className="w-3.5 h-3.5 text-[#009939] shrink-0" />
+                            <span className="font-extrabold text-[#008531] truncate">
+                              ปันผลสุทธิจากงบนี้
+                            </span>
+                          </div>
+                          <span className="font-black text-[#009939] tabular-nums shrink-0">
+                            ฿{Math.round(estDivAnnualTHB).toLocaleString()}/ปี
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    /* Monthly DCA Accumulation Projection */
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#64748B]">ระยะเวลาสะสม</span>
+                        <div className="flex items-center gap-1">
+                          {[1, 3, 5, 10].map((yr) => (
+                            <button
+                              key={yr}
+                              type="button"
+                              onClick={() => setStockDcaYears(yr)}
+                              className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
+                                stockDcaYears === yr
+                                  ? 'bg-[#111111] text-white'
+                                  : 'bg-[#FAFBFD] border border-[#EAEEF4] text-[#64748B]'
+                              }`}
+                            >
+                              {yr} ปี
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#64748B]">
+                            พอร์ตคาดการณ์ ({stockDcaYears} ปี)
+                          </span>
+                          <span className="text-lg font-black text-[#009939] tabular-nums">
+                            ฿{Math.round(dcaFutureVal).toLocaleString()}
+                          </span>
+                        </div>
+
+                        {/* Principal vs Compounded Gain Visual Bar */}
+                        <div className="h-3 w-full rounded-full overflow-hidden flex bg-[#EAEFF5]">
+                          <div
+                            className="h-full bg-[#64748B] transition-all duration-500"
+                            style={{ width: `${dcaPrincipalPct}%` }}
+                          />
+                          <div
+                            className="h-full bg-[#00C853] transition-all duration-500"
+                            style={{ width: `${100 - dcaPrincipalPct}%` }}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+                          <div>
+                            <div className="text-[#64748B] font-bold flex items-center gap-1">
+                              <span className="w-2 h-2 rounded-full bg-[#64748B]" />
+                              เงินต้นสะสม
+                            </div>
+                            <div className="font-black text-[#111111] mt-0.5">
+                              ฿{Math.round(dcaPrincipal).toLocaleString()}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[#008531] font-bold flex items-center justify-end gap-1">
+                              <span className="w-2 h-2 rounded-full bg-[#00C853]" />
+                              ผลตอบแทนทบต้น
+                            </div>
+                            <div className="font-black text-[#009939] mt-0.5">
+                              +฿{Math.round(dcaGain).toLocaleString()}
+                            </div>
+                          </div>
+                        </div>
+
+                        {dcaEndDivAnnual > 0 && (
+                          <div className="pt-2 border-t border-[#EAEEF4] flex items-center justify-between text-[11px] tabular-nums">
+                            <span className="font-bold text-[#64748B]">ปันผลสุทธิเมื่อครบ {stockDcaYears} ปี</span>
+                            <span className="font-black text-[#009939]">
+                              ≈ ฿{Math.round(dcaEndDivAnnual).toLocaleString()}/ปี
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Forex-only Reward vs Risk Split Bar */}
+            {isForex && (
+              <div className="space-y-1.5">
+                <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[#F1F5F9]">
+                  <div
+                    className="bg-[#00C853] h-full transition-all duration-300"
+                    style={{ width: `${rewardBarPct}%` }}
+                  />
+                  <div
+                    className="bg-[#EB3B5A] h-full transition-all duration-300"
+                    style={{ width: `${100 - rewardBarPct}%` }}
                   />
                 </div>
-              </>
+                <div className="flex items-center justify-between text-xs font-black tabular-nums">
+                  <span className="text-[#009939]">
+                    +{formatCurrency(estProfitTHB, 'THB', 0, 0)} (TP1)
+                  </span>
+                  <span className="text-[#E11D48]">
+                    -{formatCurrency(estLossTHB, 'THB', 0, 0)} (SL)
+                  </span>
+                </div>
+              </div>
             )}
-
-            {/* Visual Green Reward vs Red Risk Split Bar */}
-            <div className="space-y-1.5">
-              <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[#F1F5F9]">
-                <div
-                  className="bg-[#00C853] h-full transition-all duration-300"
-                  style={{ width: `${rewardBarPct}%` }}
-                />
-                <div
-                  className="bg-[#EB3B5A] h-full transition-all duration-300"
-                  style={{ width: `${100 - rewardBarPct}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-xs font-black tabular-nums">
-                <span className="text-[#009939]">
-                  +{formatCurrency(estProfitTHB, 'THB', 0, 0)} (TP1)
-                </span>
-                <span className="text-[#E11D48]">
-                  -{formatCurrency(estLossTHB, 'THB', 0, 0)} (SL)
-                </span>
-              </div>
-            </div>
           </section>
 
           {/* C. PERSONAL COST MEMO (VISIBLE WHEN SET OR TOGGLED FROM TOP BAR) */}

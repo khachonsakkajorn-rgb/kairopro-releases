@@ -403,30 +403,37 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
         </div>
 
         <div className="inline-flex bg-[#F3F5F8] p-1 rounded-full self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setSubTab('COMPARE')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
-              subTab === 'COMPARE'
-                ? 'bg-[#111111] text-white shadow-xs'
-                : 'text-[#64748B] hover:text-[#111111]'
-            }`}
-          >
-            <Scale className="w-3.5 h-3.5" />
-            <span>เปรียบเทียบหลายสินทรัพย์</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('DCA')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
-              subTab === 'DCA'
-                ? 'bg-[#111111] text-white shadow-xs'
-                : 'text-[#64748B] hover:text-[#111111]'
-            }`}
-          >
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>จำลองออม DCA</span>
-          </button>
+          {(
+            [
+              { id: 'COMPARE' as const, label: 'เปรียบเทียบหลายสินทรัพย์', icon: <Scale className="w-3.5 h-3.5" /> },
+              { id: 'DCA' as const, label: 'จำลองออม DCA', icon: <TrendingUp className="w-3.5 h-3.5" /> },
+            ]
+          ).map((tab) => {
+            const active = subTab === tab.id;
+            return (
+              <motion.button
+                key={tab.id}
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={() => setSubTab(tab.id)}
+                className={`relative inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold transition-colors cursor-pointer ${
+                  active ? 'text-white' : 'text-[#64748B] hover:text-[#111111]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="kairo-tools-tab"
+                    transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                    className="absolute inset-0 rounded-full kairo-spring-pill shadow-xs"
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </span>
+              </motion.button>
+            );
+          })}
         </div>
       </div>
 

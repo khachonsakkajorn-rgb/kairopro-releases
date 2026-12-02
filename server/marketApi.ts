@@ -358,8 +358,8 @@ const FOREX_TICKERS = FOREX_UNIVERSE.map((f) => f.ticker);
 function getForexDecimals(symbol: string, price: number): number {
   const s = symbol.toUpperCase();
   if (s.endsWith('JPY')) return 3;
-  if (Math.abs(price) >= 20) return 2;
-  return 4;
+  if (Math.abs(price) >= 20) return 3;
+  return 5;
 }
 
 function getForexPipSize(symbol: string, price: number): number {
@@ -804,6 +804,7 @@ const FULL_SYNC_INTERVAL_MS = 10 * 60 * 1000; // Full 11,968-symbol scan every 1
 const TICK_SYNC_INTERVAL_MS = 10 * 1000; // Lightweight live-tick for FX, Gold, Indexes & Watchlist every 10s
 let lastTickSyncMs = 0;
 let tvCooldownUntilMs = 0;
+const livePrevCloseMap = new Map<string, number>();
 
 function loadDiskUniverseSnapshot() {
   try {
@@ -2543,11 +2544,13 @@ async function fetchRealHolders(item: UniverseAssetItem): Promise<InstitutionalR
     }
   }
 
-  // Fallback for ETFs / Thai SET stocks / Gold / Forex (where 13F company table isn't applicable)
+  // Fallback for ETFs / Thai SET stocks / Gold / Forex / Crypto (where 13F company table isn't applicable)
   const fallbackReport: InstitutionalReport = {
     sourceLabel:
       item.category === 'FOREX'
         ? 'โครงสร้างตลาดฟอเร็กซ์โลก (Interbank FX)'
+        : item.category === 'CRYPTO'
+        ? 'โครงสร้างตลาดคริปโตโลก (24/7 Spot & On-Chain)'
         : item.category === 'US_ETF'
         ? 'โครงสร้างกองทุน ETF'
         : item.category === 'GOLD'
@@ -2556,6 +2559,8 @@ async function fetchRealHolders(item: UniverseAssetItem): Promise<InstitutionalR
     institutionalPct:
       item.category === 'FOREX'
         ? 'ตลาด 24 ชม. (จ.–ศ.)'
+        : item.category === 'CRYPTO'
+        ? 'ตลาด 24/7 (Global Exchanges)'
         : item.floatPct !== null
         ? `Free Float ${item.floatPct}%`
         : null,
@@ -2571,6 +2576,8 @@ async function fetchRealHolders(item: UniverseAssetItem): Promise<InstitutionalR
     note:
       item.category === 'FOREX'
         ? `คู่เงิน ${item.symbol.slice(0, 3)}/${item.symbol.slice(3)} ซื้อขายในตลาด Interbank ระดับโลกผ่านธนาคารกลาง กองทุนเฮดจ์ฟันด์ และธนาคารพาณิชย์ชั้นนำ (สภาพคล่องสูงสุดช่วง London–New York Overlap 19:00–23:00 น. เวลาไทย)`
+        : item.category === 'CRYPTO'
+        ? `${item.symbol.replace(/USD$/i, '')}/USD ซื้อขายตลอด 24 ชม. บนตลาดคริปโตระดับโลก (Binance, Coinbase, OKX) รวมถึง Spot ETF สถาบันและผู้ถือครอง On-Chain ทั่วโลก`
         : item.category === 'US_ETF'
         ? `${item.symbol} เป็นกองทุน ETF ที่มีสถาบันและนักลงทุนรายย่อยทั่วโลกถือครองผ่านตลาดสหรัฐฯ`
         : item.category === 'GOLD'
@@ -3437,8 +3444,13 @@ async function fetchRealMarketSnapshot(
         if (typeof meta.regularMarketVolume === 'number' && meta.regularMarketVolume > 0) {
           volume = Math.round(meta.regularMarketVolume);
         }
-        if (typeof meta.chartPreviousClose === 'number' && meta.chartPreviousClose > 0) {
-          prevClose = Number(meta.chartPreviousClose.toFixed(pxDec));
+        if (typeof meta.previousClose === 'number' && meta.previousClose > 0) {
+          prevClose = Number(meta.previousClose.toFixed(pxDec));
+        } else if (item.price > 0) {
+          const derivedPrev = item.price / (1 + (item.changePercent || 0) / 100);
+          if (Number.isFinite(derivedPrev) && derivedPrev > 0) {
+            prevClose = Number(derivedPrev.toFixed(pxDec));
+          }
         }
         if (typeof meta.regularMarketTime === 'number' && meta.regularMarketTime > 0) {
           asOfDate = new Date(meta.regularMarketTime * 1000).toLocaleDateString('en-GB', {
@@ -4992,13 +5004,24 @@ export function marketApiPlugin(): Plugin {
             let gotTvQuote = false;
 
             const isUSAsset = item.category === 'US_STOCK' || item.category === 'US_ETF';
+            const fastMode = parsed.searchParams.get('fast') === '1';
 
+            // Anchor true daily previous close once per asset to prevent cumulative rounding drift
+            let anchoredPrevClose = livePrevCloseMap.get(item.id) || 0;
+            if (!anchoredPrevClose && item.price > 0) {
+              anchoredPrevClose = item.price / (1 + (item.changePercent || 0) / 100);
+              if (Number.isFinite(anchoredPrevClose) && anchoredPrevClose > 0) {
+                livePrevCloseMap.set(item.id, anchoredPrevClose);
+              }
+            }
+
+            // FAST-PATH 1: Crypto -> Binance 24hr direct (returns immediately in ~80-150ms)
             if (item.category === 'CRYPTO') {
               try {
                 const bSym = `${item.symbol.replace(/USD$/i, '')}USDT`;
                 const bRes = await fetch(
                   `https://api.binance.com/api/v3/ticker/24hr?symbol=${encodeURIComponent(bSym)}`,
-                  { signal: AbortSignal.timeout(2200) }
+                  { signal: AbortSignal.timeout(1200) }
                 );
                 if (bRes.ok) {
                   const bJson = (await bRes.json()) as any;
@@ -5015,28 +5038,149 @@ export function marketApiPlugin(): Plugin {
                   }
                 }
               } catch {
-                // fallback to TV/Yahoo
+                // fallback below
               }
             }
 
-            // 1) Race fast live feeds in parallel: Swissquote (Metals/FX) + TradingView (1.5s) + Yahoo 1m Chart
+            // FAST-PATH 2: Forex & Spot Gold/Silver -> Swissquote BBO direct (returns immediately in ~90-180ms without waiting for Yahoo/TV!)
             const pairRaw = item.symbol || item.id.split(':')[1] || '';
             const isSqSpot =
               (item.id === 'OANDA:XAUUSD' || item.id === 'OANDA:XAGUSD' || item.category === 'FOREX') &&
               /^[A-Z]{6}$/.test(pairRaw);
-            const sqPromise =
-              !gotTvQuote && isSqSpot
-                ? fetch(
-                    `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${pairRaw.slice(
-                      0,
-                      3
-                    )}/${pairRaw.slice(3, 6)}?_ts=${Date.now()}`,
-                    { signal: AbortSignal.timeout(1400) }
-                  )
-                    .then((r) => (r.ok ? r.json() : null))
-                    .catch(() => null)
-                : Promise.resolve(null);
 
+            if (!gotTvQuote && isSqSpot) {
+              try {
+                const sqRes = await fetch(
+                  `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${pairRaw.slice(
+                    0,
+                    3
+                  )}/${pairRaw.slice(3, 6)}?_ts=${Date.now()}`,
+                  { signal: AbortSignal.timeout(950) }
+                );
+                if (sqRes.ok) {
+                  const sqJson = (await sqRes.json()) as any;
+                  const sqP0 = Array.isArray(sqJson) ? sqJson[0]?.spreadProfilePrices?.[0] : null;
+                  if (sqP0 && typeof sqP0.bid === 'number' && typeof sqP0.ask === 'number' && sqP0.bid > 0) {
+                    const mid = Number(((sqP0.bid + sqP0.ask) / 2).toFixed(pxDec));
+                    livePrice = mid;
+                    if (anchoredPrevClose > 0) {
+                      liveChangePct = Number((((mid - anchoredPrevClose) / anchoredPrevClose) * 100).toFixed(2));
+                    }
+                    if (dayHigh !== null && mid > dayHigh) dayHigh = mid;
+                    if (dayLow !== null && mid < dayLow) dayLow = mid;
+                    gotTvQuote = true;
+                  }
+                }
+              } catch {
+                // fallback to TV/Yahoo below
+              }
+            }
+
+            // FAST-PATH 3 (fast=1 for Stocks/ETFs/Minerals): Race Yahoo Spark vs TradingView — fastest wins in ~120-250ms!
+            if (!gotTvQuote && fastMode) {
+              const yahooHost = Date.now() % 2 === 0 ? 'query1.finance.yahoo.com' : 'query2.finance.yahoo.com';
+              const sparkFast = fetch(
+                `https://${yahooHost}/v8/finance/chart/${encodeURIComponent(
+                  ySym
+                )}?range=1d&interval=1m&includePrePost=true&_ts=${Date.now()}`,
+                {
+                  headers: { 'User-Agent': 'Mozilla/5.0' },
+                  signal: AbortSignal.timeout(1100),
+                }
+              ).then(async (r) => {
+                if (!r.ok) throw new Error('yahoo-fail');
+                const yJson = (await r.json()) as any;
+                const meta = yJson?.chart?.result?.[0]?.meta;
+                const regPx = typeof meta?.regularMarketPrice === 'number' && meta.regularMarketPrice > 0 ? meta.regularMarketPrice : 0;
+                if (!regPx) throw new Error('yahoo-empty');
+                const pClose =
+                  typeof meta?.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
+                    ? meta.chartPreviousClose
+                    : typeof meta?.previousClose === 'number' && meta.previousClose > 0
+                    ? meta.previousClose
+                    : anchoredPrevClose;
+                if (pClose > 0) livePrevCloseMap.set(item.id, pClose);
+                const px = Number(regPx.toFixed(pxDec));
+                const chg = pClose > 0 ? Number((((px - pClose) / pClose) * 100).toFixed(2)) : liveChangePct;
+                return {
+                  price: px,
+                  changePercent: chg,
+                  preMarketPrice: typeof meta?.preMarketPrice === 'number' && meta.preMarketPrice > 0 ? Number(meta.preMarketPrice.toFixed(2)) : null,
+                  preMarketChangePct: typeof meta?.preMarketChangePercent === 'number' ? Number(meta.preMarketChangePercent.toFixed(2)) : null,
+                  postMarketPrice: typeof meta?.postMarketPrice === 'number' && meta.postMarketPrice > 0 ? Number(meta.postMarketPrice.toFixed(2)) : null,
+                  postMarketChangePct: typeof meta?.postMarketChangePercent === 'number' ? Number(meta.postMarketChangePercent.toFixed(2)) : null,
+                  dayHigh: typeof meta?.regularMarketDayHigh === 'number' && meta.regularMarketDayHigh > 0 ? Number(meta.regularMarketDayHigh.toFixed(pxDec)) : dayHigh,
+                  dayLow: typeof meta?.regularMarketDayLow === 'number' && meta.regularMarketDayLow > 0 ? Number(meta.regularMarketDayLow.toFixed(pxDec)) : dayLow,
+                };
+              });
+
+              const tvFast =
+                Date.now() > tvCooldownUntilMs
+                  ? fetch('https://scanner.tradingview.com/global/scan', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        symbols: { tickers: [item.id] },
+                        columns: [
+                          'close',
+                          'change',
+                          'premarket_close',
+                          'premarket_change',
+                          'postmarket_close',
+                          'postmarket_change',
+                          'high',
+                          'low',
+                        ],
+                      }),
+                      signal: AbortSignal.timeout(1000),
+                    }).then(async (r) => {
+                      if (r.status === 429) {
+                        tvCooldownUntilMs = Date.now() + 65_000;
+                        throw new Error('tv-429');
+                      }
+                      if (!r.ok) throw new Error('tv-fail');
+                      const tvJson = (await r.json()) as any;
+                      const d = tvJson?.data?.[0]?.d;
+                      if (!Array.isArray(d) || typeof d[0] !== 'number' || d[0] <= 0) throw new Error('tv-empty');
+                      return {
+                        price: Number(d[0].toFixed(pxDec)),
+                        changePercent: typeof d[1] === 'number' ? Number(d[1].toFixed(2)) : liveChangePct,
+                        preMarketPrice: typeof d[2] === 'number' && d[2] > 0 ? Number(d[2].toFixed(pxDec)) : null,
+                        preMarketChangePct: typeof d[3] === 'number' ? Number(d[3].toFixed(2)) : null,
+                        postMarketPrice: typeof d[4] === 'number' && d[4] > 0 ? Number(d[4].toFixed(pxDec)) : null,
+                        postMarketChangePct: typeof d[5] === 'number' ? Number(d[5].toFixed(2)) : null,
+                        dayHigh: typeof d[6] === 'number' && d[6] > 0 ? Number(d[6].toFixed(pxDec)) : dayHigh,
+                        dayLow: typeof d[7] === 'number' && d[7] > 0 ? Number(d[7].toFixed(pxDec)) : dayLow,
+                      };
+                    })
+                  : Promise.reject(new Error('tv-cooldown'));
+
+              try {
+                const fastWinner = await new Promise<Awaited<typeof sparkFast>>((resolve, reject) => {
+                  let failures = 0;
+                  const racers = [sparkFast, tvFast];
+                  for (const p of racers) {
+                    p.then(resolve).catch(() => {
+                      failures += 1;
+                      if (failures >= racers.length) reject(new Error('all-failed'));
+                    });
+                  }
+                });
+                livePrice = fastWinner.price;
+                liveChangePct = fastWinner.changePercent;
+                if (fastWinner.preMarketPrice !== null) preMarketPrice = fastWinner.preMarketPrice;
+                if (fastWinner.preMarketChangePct !== null) preMarketChangePct = fastWinner.preMarketChangePct;
+                if (fastWinner.postMarketPrice !== null) postMarketPrice = fastWinner.postMarketPrice;
+                if (fastWinner.postMarketChangePct !== null) postMarketChangePct = fastWinner.postMarketChangePct;
+                if (fastWinner.dayHigh !== null) dayHigh = fastWinner.dayHigh;
+                if (fastWinner.dayLow !== null) dayLow = fastWinner.dayLow;
+                gotTvQuote = true;
+              } catch {
+                // fallback to full path below
+              }
+            }
+
+            // Full path (first tick or fallback): TradingView + Yahoo 1m Chart with full extended hours
             const tvPromise =
               !gotTvQuote && Date.now() > tvCooldownUntilMs
                 ? fetch('https://scanner.tradingview.com/global/scan', {
@@ -5072,18 +5216,7 @@ export function marketApiPlugin(): Plugin {
                 ).catch(() => null)
               : Promise.resolve(null);
 
-            const [tvRes, yRes, sqJson] = await Promise.all([tvPromise, yahooPromise, sqPromise]);
-
-            const sqP0 = Array.isArray(sqJson) ? sqJson[0]?.spreadProfilePrices?.[0] : null;
-            if (sqP0 && typeof sqP0.bid === 'number' && typeof sqP0.ask === 'number' && sqP0.bid > 0) {
-              const mid = Number(((sqP0.bid + sqP0.ask) / 2).toFixed(pxDec));
-              const refPrev = livePrice / (1 + (liveChangePct || 0) / 100);
-              livePrice = mid;
-              if (refPrev > 0) {
-                liveChangePct = Number((((mid - refPrev) / refPrev) * 100).toFixed(2));
-              }
-              gotTvQuote = true;
-            }
+            const [tvRes, yRes] = await Promise.all([tvPromise, yahooPromise]);
 
             if (tvRes) {
               if (tvRes.status === 429) {

@@ -28,8 +28,8 @@ export function getAssetPriceDecimals(asset: {
     const sym = (asset.symbol || '').toUpperCase();
     if (sym.endsWith('JPY')) return 3;
     const p = Math.abs(asset.price ?? 0);
-    if (p >= 20) return 2;
-    return 4;
+    if (p >= 20) return 3;
+    return 5;
   }
   if (asset.category === 'CRYPTO') {
     const p = Math.abs(asset.price ?? 0);

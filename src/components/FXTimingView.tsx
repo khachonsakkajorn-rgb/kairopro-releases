@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   CheckCircle2,
   Clock,
@@ -206,20 +207,29 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                   { id: 'ASIA', label: 'เอเชีย' },
                   { id: 'WEST', label: 'ยุโรป/อเมริกา' },
                 ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setRegionFilter(tab.id)}
-                  className={`px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 transition cursor-pointer ${
-                    regionFilter === tab.id
-                      ? 'bg-[#111111] text-white shadow-xs'
-                      : 'text-[#64748B] hover:text-[#111111]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+              ).map((tab) => {
+                const active = regionFilter === tab.id;
+                return (
+                  <motion.button
+                    key={tab.id}
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => setRegionFilter(tab.id)}
+                    className={`relative px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active ? 'text-white' : 'text-[#64748B] hover:text-[#111111]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="kairo-fx-region"
+                        transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                        className="absolute inset-0 rounded-full kairo-spring-pill shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </motion.button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -241,16 +251,18 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                 : 'bg-[#F59E0B]';
 
             return (
-              <button
+              <motion.button
                 key={meta.code}
                 type="button"
+                whileHover={{ y: -3, scale: 1.015 }}
+                whileTap={{ scale: 0.96 }}
                 onClick={() => {
                   onSelectCode(meta.code);
                   setHoverIdx(null);
                 }}
-                className={`rounded-2xl p-3 text-left border transition cursor-pointer flex flex-col justify-between gap-2 ${
+                className={`rounded-2xl p-3 text-left border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
                   isSelected
-                    ? 'bg-[#111111] text-white border-[#111111] shadow-md'
+                    ? 'kairo-spring-pill text-white border-[#00C853] ring-2 ring-[#5DF591]/35 shadow-md'
                     : 'bg-[#FAFBFD] hover:bg-white border-[#EAEEF4] hover:border-[#CBD5E1] text-[#111111]'
                 }`}
               >
@@ -317,7 +329,7 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                     />
                   </div>
                 )}
-              </button>
+              </motion.button>
             );
           })}
         </div>
@@ -680,8 +692,10 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                   </div>
                   <h3 className="text-sm font-black text-[#111111]">แปลงค่าเงินสดแบบเรียลไทม์</h3>
                 </div>
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.04 }}
+                  whileTap={{ scale: 0.94 }}
                   onClick={() =>
                     setConverterMode((m) => (m === 'THB_TO_FX' ? 'FX_TO_THB' : 'THB_TO_FX'))
                   }
@@ -690,17 +704,40 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                 >
                   <ArrowLeftRight className="w-3.5 h-3.5 text-[#00B843]" />
                   <span>สลับฝั่ง</span>
-                </button>
+                </motion.button>
               </div>
 
               <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 space-y-3">
                 <div>
-                  <div className="text-[11px] font-bold text-[#64748B]">
-                    {converterMode === 'THB_TO_FX'
-                      ? 'จำนวนเงินบาท (THB)'
-                      : `จำนวน${fxAnalysis.meta.currencyThai} (${fxAnalysis.meta.code})`}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold text-[#64748B]">
+                      {converterMode === 'THB_TO_FX'
+                        ? 'จำนวนเงินบาท (THB)'
+                        : `จำนวน${fxAnalysis.meta.currencyThai} (${fxAnalysis.meta.code})`}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {(converterMode === 'THB_TO_FX'
+                        ? [10000, 30000, 50000, 100000]
+                        : [100, 500, 1000, 5000]
+                      ).map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setConverterInput(String(preset))}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold transition cursor-pointer tabular-nums ${
+                            Number(converterInput) === preset
+                              ? 'bg-[#5DF591] text-[#111111]'
+                              : 'bg-white border border-[#EAEEF4] text-[#64748B] hover:text-[#111111]'
+                          }`}
+                        >
+                          {converterMode === 'THB_TO_FX'
+                            ? `฿${preset / 1000}k`
+                            : `${fxAnalysis.meta.symbolPrefix}${preset >= 1000 ? `${preset / 1000}k` : preset}`}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="mt-1 flex items-baseline gap-2">
+                  <div className="mt-1.5 flex items-baseline gap-2">
                     <span className="text-xl font-black text-[#111111]">
                       {converterMode === 'THB_TO_FX' ? '฿' : fxAnalysis.meta.symbolPrefix}
                     </span>
@@ -714,11 +751,27 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-[#EAEEF4] flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#64748B]">แลกได้จริงประมาณ</span>
-                  <span className="text-xl font-black text-[#009939] tabular-nums">
-                    {convertedResult}
-                  </span>
+                <div className="pt-3 border-t border-[#EAEEF4] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#64748B]">แลกได้จริงประมาณ</span>
+                    <span className="text-xl font-black text-[#009939] tabular-nums">
+                      {convertedResult}
+                    </span>
+                  </div>
+                  {converterMode === 'THB_TO_FX' && fxAnalysis.avg90d > 0 && convNumeric > 0 && (() => {
+                    const diffPct = ((fxAnalysis.avg90d - fxAnalysis.currentRate) / fxAnalysis.avg90d) * 100;
+                    const savingTHB = Math.round(convNumeric * (diffPct / 100));
+                    return (
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-[#64748B]">เทียบค่าเฉลี่ย 90 วัน</span>
+                        <span className={savingTHB >= 0 ? 'text-[#009939]' : 'text-[#E11D48]'}>
+                          {savingTHB >= 0
+                            ? `คุ้มกว่าเฉลี่ย +฿${savingTHB.toLocaleString()} (+${diffPct.toFixed(1)}%)`
+                            : `แพงกว่าเฉลี่ย ฿${Math.abs(savingTHB).toLocaleString()} (${diffPct.toFixed(1)}%)`}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </section>
