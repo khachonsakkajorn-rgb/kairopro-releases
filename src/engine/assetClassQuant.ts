@@ -66,13 +66,17 @@ export function getForexMacroCarry(symbol: string): ForexMacroCarry {
 }
 
 /**
- * Exact institutional Forex Lot Sizing & Margin calculation (1.00 Standard Lot = 100,000 base units).
+ * Exact institutional Forex Lot Sizing, Split Entry Ladder & Margin Safety calculation
+ * (1.00 Standard Lot = 100,000 base units).
  */
 export function computeForexPositionSizing(params: {
   symbol: string;
   livePrice: number;
+  entryLow?: number;
+  entryHigh?: number;
   usdThbRate: number;
   pipSize: number;
+  priceDecimals?: number;
   slPips: number;
   tp1Pips: number;
   budgetTHB: number;
@@ -83,8 +87,11 @@ export function computeForexPositionSizing(params: {
   const {
     symbol,
     livePrice,
+    entryLow,
+    entryHigh,
     usdThbRate,
     pipSize,
+    priceDecimals,
     slPips,
     tp1Pips,
     budgetTHB,
@@ -94,20 +101,29 @@ export function computeForexPositionSizing(params: {
   } = params;
 
   const usdThb = Math.max(20, usdThbRate || 34);
-  const equityUSD = Math.max(0, budgetTHB) / usdThb;
+  const equityTHB = Math.max(0, budgetTHB);
+  const equityUSD = equityTHB / usdThb;
   const riskBudgetUSD = equityUSD * (Math.max(0.1, riskPct) / 100);
-  const riskBudgetTHB = budgetTHB * (Math.max(0.1, riskPct) / 100);
+  const riskBudgetTHB = equityTHB * (Math.max(0.1, riskPct) / 100);
 
   const clean = symbol.toUpperCase().replace(/[^A-Z]/g, '');
   const base = clean.length >= 6 ? clean.slice(0, 3) : 'EUR';
   const quote = clean.length >= 6 ? clean.slice(3, 6) : 'USD';
   const px = Math.max(0.0001, livePrice || 1);
+  const pxDec =
+    typeof priceDecimals === 'number'
+      ? priceDecimals
+      : quote === 'JPY'
+      ? 3
+      : px >= 20
+      ? 2
+      : 4;
 
   // USD value per 1 pip for 1.00 Standard Lot (100,000 units)
   let pipValuePerLotUSD = 10;
   let notionalOneLotUSD = 100_000;
   if (quote === 'USD') {
-    pipValuePerLotUSD = 100_000 * pipSize; // $10.00 on 4-decimal pairs
+    pipValuePerLotUSD = 100_000 * pipSize;
     notionalOneLotUSD = 100_000 * px;
   } else if (base === 'USD') {
     pipValuePerLotUSD = (100_000 * pipSize) / px;
@@ -116,7 +132,6 @@ export function computeForexPositionSizing(params: {
     pipValuePerLotUSD = (100_000 * pipSize) / usdThb;
     notionalOneLotUSD = (100_000 * px) / usdThb;
   } else if (quote === 'JPY') {
-    // Approximate USD/JPY ~150 when quote is JPY on crosses (EURJPY, GBPJPY, AUDJPY)
     const approxUsdJpy = 150;
     pipValuePerLotUSD = (100_000 * pipSize) / approxUsdJpy;
     notionalOneLotUSD = (100_000 * px) / approxUsdJpy;
@@ -137,14 +152,57 @@ export function computeForexPositionSizing(params: {
   const rawLot =
     riskBudgetUSD > 0 ? riskBudgetUSD / (effSlPips * Math.max(0.1, pipValuePerLotUSD)) : 0.01;
   const totalLots = Math.max(0.01, Math.min(50, Math.floor(rawLot * 100) / 100));
-  const orders = Math.max(1, Math.min(5, splitOrders || 1));
+  const orders = Math.max(1, Math.min(3, splitOrders || 1));
   const perOrderLot = Math.max(0.01, Math.floor((totalLots / orders) * 100) / 100);
   const actualTotalLots = Number((perOrderLot * orders).toFixed(2));
 
   const notionalTotalUSD = actualTotalLots * notionalOneLotUSD;
   const marginRequiredUSD = notionalTotalUSD / Math.max(1, leverage || 100);
   const marginRequiredTHB = marginRequiredUSD * usdThb;
-  const marginUsagePct = budgetTHB > 0 ? (marginRequiredTHB / budgetTHB) * 100 : 100;
+  const freeMarginUSD = Math.max(0, equityUSD - marginRequiredUSD);
+  const freeMarginTHB = Math.max(0, equityTHB - marginRequiredTHB);
+  const marginUsagePct = equityTHB > 0 ? (marginRequiredTHB / equityTHB) * 100 : 100;
+  const marginLevelPct =
+    marginRequiredUSD > 0 ? Math.min(99999, Math.round((equityUSD / marginRequiredUSD) * 100)) : 9999;
+
+  // Drawdown resilience in Pips before reaching broker 50% Stop-Out level
+  const stopOutReserveUSD = marginRequiredUSD * 0.5;
+  const usableBufferUSD = Math.max(0, equityUSD - stopOutReserveUSD);
+  const drawdownBufferPips = Math.max(
+    0,
+    Math.round(usableBufferUSD / Math.max(0.01, actualTotalLots * pipValuePerLotUSD))
+  );
+
+  let safetyStatus: 'SAFE' | 'MODERATE' | 'DANGER' = 'SAFE';
+  let safetyLabelThai = 'ปลอดภัยสูง (พอร์ตแข็งแกร่ง)';
+  if (marginRequiredTHB >= equityTHB || marginLevelPct < 200 || riskPct > 3.5) {
+    safetyStatus = 'DANGER';
+    safetyLabelThai = 'เสี่ยง Margin Call • ลดความเสี่ยงหรือเพิ่ม Leverage';
+  } else if (marginLevelPct < 500 || marginUsagePct > 25 || drawdownBufferPips < effSlPips * 2) {
+    safetyStatus = 'MODERATE';
+    safetyLabelThai = 'ปานกลาง • ต้องคุม Stop-Loss เคร่งครัด';
+  }
+
+  // Build exact price entry ladder for split execution
+  const loBound = Math.min(entryLow || px, entryHigh || px);
+  const hiBound = Math.max(entryLow || px, entryHigh || px);
+  const topEntry = Number((Math.abs(px - hiBound) <= pipSize * 20 ? px : hiBound).toFixed(pxDec));
+  const midEntry = Number(((loBound + topEntry) / 2).toFixed(pxDec));
+  const lowEntry = Number(loBound.toFixed(pxDec));
+
+  const entryLadder: Array<{ orderIndex: number; roleThai: string; price: number; lots: number }> =
+    orders === 1
+      ? [{ orderIndex: 1, roleThai: 'ไม้หลัก (เข้าโซนแผน)', price: topEntry, lots: actualTotalLots }]
+      : orders === 2
+      ? [
+          { orderIndex: 1, roleThai: 'ไม้ที่ 1 (จุดเข้าแรก)', price: topEntry, lots: perOrderLot },
+          { orderIndex: 2, roleThai: 'ไม้ที่ 2 (Limit แนวรับ)', price: lowEntry, lots: perOrderLot },
+        ]
+      : [
+          { orderIndex: 1, roleThai: 'ไม้ที่ 1 (โซนบน)', price: topEntry, lots: perOrderLot },
+          { orderIndex: 2, roleThai: 'ไม้ที่ 2 (กลางกรอบ)', price: midEntry, lots: perOrderLot },
+          { orderIndex: 3, roleThai: 'ไม้ที่ 3 (แนวรับลึก)', price: lowEntry, lots: perOrderLot },
+        ];
 
   const estLossUSD = actualTotalLots * effSlPips * pipValuePerLotUSD;
   const estProfitUSD = actualTotalLots * effTp1Pips * pipValuePerLotUSD;
@@ -158,9 +216,17 @@ export function computeForexPositionSizing(params: {
     slPips: effSlPips,
     tp1Pips: effTp1Pips,
     pipValuePerLotUSD: Number(pipValuePerLotUSD.toFixed(2)),
+    equityUSD: Number(equityUSD.toFixed(2)),
     marginRequiredUSD: Number(marginRequiredUSD.toFixed(2)),
     marginRequiredTHB: Number(marginRequiredTHB.toFixed(0)),
+    freeMarginUSD: Number(freeMarginUSD.toFixed(2)),
+    freeMarginTHB: Number(freeMarginTHB.toFixed(0)),
     marginUsagePct: Number(marginUsagePct.toFixed(1)),
+    marginLevelPct,
+    drawdownBufferPips,
+    safetyStatus,
+    safetyLabelThai,
+    entryLadder,
     riskBudgetTHB: Number(riskBudgetTHB.toFixed(0)),
     estLossTHB,
     estProfitTHB,

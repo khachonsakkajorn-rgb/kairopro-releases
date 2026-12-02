@@ -1063,15 +1063,22 @@ export const App: React.FC = () => {
   const [quickResults, setQuickResults] = useState<UniverseAssetItem[]>([]);
   const [searchingQuick, setSearchingQuick] = useState<boolean>(false);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const filterBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
         setSearchOpen(false);
       }
+      if (filterBoxRef.current && !filterBoxRef.current.contains(e.target as Node)) {
+        setShowFilterDrawer(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSearchOpen(false);
+      if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setShowFilterDrawer(false);
+      }
     };
     document.addEventListener('mousedown', onDocDown);
     document.addEventListener('keydown', onKey);
@@ -1273,9 +1280,9 @@ export const App: React.FC = () => {
             </AnimatePresence>
           </div>
 
-          {/* Market Filter + Separate Small Round Clear X + Sort Controls (inline right after Search Bar) */}
+          {/* Market Filter Popover + Separate Small Round Clear X + Sort Controls (inline right after Search Bar) */}
           {!selectedAsset && activeTab === 'STOCKS' && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div ref={filterBoxRef} className="relative flex items-center gap-1.5 shrink-0">
               {(() => {
                 const activeAdvCount =
                   (trendingFilter !== 'NONE' ? 1 : 0) +
@@ -1340,6 +1347,159 @@ export const App: React.FC = () => {
                       <option value="CHANGE_DESC">บวกแรงสุด</option>
                       <option value="CHANGE_ASC">ย่อแรงสุด</option>
                     </select>
+
+                    {/* Top Bar Floating Filter Popover Panel (All filters live right here!) */}
+                    <AnimatePresence>
+                      {showFilterDrawer && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                          transition={{ duration: 0.15 }}
+                          className="absolute right-0 sm:left-0 top-[calc(100%+10px)] z-50 w-[330px] sm:w-[440px] max-w-[calc(100vw-24px)] rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_20px_54px_rgba(15,23,42,0.2)] p-4 space-y-3.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F1F5F9]">
+                            <div className="flex items-center gap-2">
+                              <SlidersHorizontal className="w-4 h-4 text-[#00B843]" />
+                              <span className="text-xs font-black text-[#111111]">
+                                ตัวกรองเพิ่มเติม
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenOnly((v) => !v);
+                                  setPage(1);
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                                  openOnly
+                                    ? 'bg-[#E8FBF0] border-[#00C853] text-[#008531]'
+                                    : 'bg-[#F4F6FA] border-[#E2E7EE] text-[#475569]'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    openOnly ? 'bg-[#00C853] animate-pulse' : 'bg-[#94A3B8]'
+                                  }`}
+                                />
+                                <span>เฉพาะตลาดเปิดสด</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowFilterDrawer(false)}
+                                aria-label="ปิดตัวกรอง"
+                                className="w-6 h-6 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] text-[#64748B] flex items-center justify-center cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <span className="text-[11px] font-extrabold text-[#64748B]">
+                              Trending / สแกนพิเศษ
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                { id: 'NONE', label: 'ทั้งหมด' },
+                                { id: 'WHALE_RACE', label: 'วาฬซิ่ง' },
+                                { id: 'SMALL_CAP_ROCKET', label: 'หุ้นจิ๋วพุ่งแรง' },
+                                { id: 'NEAR_XD', label: 'ใกล้ขึ้น XD' },
+                                { id: 'TOP_GAINERS', label: 'บวกแรง' },
+                                { id: 'TOP_LOSERS', label: 'ดิ่งแรง' },
+                                { id: 'ETF_HIGH_DIV', label: 'ETF ปันผล 10%+' },
+                                { id: 'MOST_ACTIVE', label: 'ซื้อขายสูงสุด' },
+                              ].map((t) => (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setTrendingFilter(t.id as TrendingFilter);
+                                    setPage(1);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                                    trendingFilter === t.id
+                                      ? 'bg-[#5DF591] text-[#111111]'
+                                      : 'bg-[#F4F6FA] text-[#475569] hover:bg-[#EAEFF5]'
+                                  }`}
+                                >
+                                  {t.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {categoryFilter !== 'FOREX' && (
+                            <div className="space-y-1.5">
+                              <span className="text-[11px] font-extrabold text-[#64748B]">
+                                กลุ่มธุรกิจ (Sector)
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {[
+                                  { id: 'ALL', label: 'ทุกกลุ่ม' },
+                                  { id: 'TECH', label: 'Tech' },
+                                  { id: 'COMM', label: 'Comm' },
+                                  { id: 'CONSUMER', label: 'Consumer' },
+                                  { id: 'CONSUMER_DEF', label: 'Defensive' },
+                                  { id: 'HEALTHCARE', label: 'Healthcare' },
+                                  { id: 'INDUSTRIALS', label: 'Industrials' },
+                                  { id: 'MATERIALS', label: 'Materials' },
+                                  { id: 'REAL_ESTATE', label: 'Real Estate' },
+                                  { id: 'UTILITIES', label: 'Utilities' },
+                                  { id: 'FINANCE', label: 'Finance' },
+                                ].map((s) => (
+                                  <button
+                                    key={s.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSectorFilter(s.id as SectorFilter);
+                                      setPage(1);
+                                    }}
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                                      sectorFilter === s.id
+                                        ? 'bg-[#111111] text-white'
+                                        : 'bg-[#FAFBFD] border border-[#E4E9F0] text-[#475569]'
+                                    }`}
+                                  >
+                                    {s.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-between pt-2 border-t border-[#F1F5F9]">
+                            {hasAnyFilter ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSignalFilter('ALL');
+                                  setTrendingFilter('NONE');
+                                  setSectorFilter('ALL');
+                                  setOpenOnly(false);
+                                  setPage(1);
+                                }}
+                                className="text-[11px] font-extrabold text-[#E11D48] hover:underline cursor-pointer"
+                              >
+                                ล้างตัวกรองทั้งหมด
+                              </button>
+                            ) : (
+                              <span className="text-[11px] font-medium text-[#64748B]">
+                                เลือกกรองผลลัพธ์ได้ทันที
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setShowFilterDrawer(false)}
+                              className="px-3.5 py-1.5 rounded-full bg-[#111111] text-white text-[11px] font-extrabold cursor-pointer"
+                            >
+                              เสร็จสิ้น
+                            </button>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </>
                 );
               })()}
@@ -1503,11 +1663,8 @@ export const App: React.FC = () => {
                   hasMore={hasMore}
                   portfolioSummary={portfolioSummary}
                   categoryFilter={categoryFilter}
-                  trendingFilter={trendingFilter}
                   sectorFilter={sectorFilter}
                   signalFilter={signalFilter}
-                  openOnly={openOnly}
-                  showAdvanced={showFilterDrawer}
                   watchlist={prefs.watchlist}
                   costNotes={prefs.costNotes}
                   onCategoryChange={(c) => {
@@ -1520,20 +1677,12 @@ export const App: React.FC = () => {
                     setCategoryFilter(c);
                     setPage(1);
                   }}
-                  onTrendingChange={(t) => {
-                    setTrendingFilter(t);
-                    setPage(1);
-                  }}
                   onSectorChange={(s) => {
                     setSectorFilter(s);
                     setPage(1);
                   }}
                   onSignalChange={(s) => {
                     setSignalFilter(s);
-                    setPage(1);
-                  }}
-                  onOpenOnlyToggle={() => {
-                    setOpenOnly((v) => !v);
                     setPage(1);
                   }}
                   onLoadMore={() => setPage((p) => p + 1)}

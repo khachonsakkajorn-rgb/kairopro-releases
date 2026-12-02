@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   CheckCircle2,
   Clock,
@@ -29,7 +29,6 @@ import {
   SectorFilter,
   SessionState,
   SignalAction,
-  TrendingFilter,
   UniverseAssetItem,
 } from '../types';
 import {
@@ -226,18 +225,13 @@ interface SignalScannerViewProps {
   hasMore: boolean;
   portfolioSummary: PortfolioSummary;
   categoryFilter: 'ALL' | 'WATCHLIST' | AssetCategory;
-  trendingFilter: TrendingFilter;
   sectorFilter: SectorFilter;
   signalFilter: 'ALL' | SignalAction;
-  openOnly: boolean;
-  showAdvanced: boolean;
   watchlist: string[];
   costNotes: Record<string, number>;
   onCategoryChange: (c: 'ALL' | 'WATCHLIST' | AssetCategory) => void;
-  onTrendingChange: (t: TrendingFilter) => void;
   onSectorChange: (s: SectorFilter) => void;
   onSignalChange: (s: 'ALL' | SignalAction) => void;
-  onOpenOnlyToggle: () => void;
   onLoadMore: () => void;
   onSelectAsset: (asset: UniverseAssetItem) => void;
   onOpenPortfolio: () => void;
@@ -262,18 +256,13 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
   hasMore,
   portfolioSummary,
   categoryFilter,
-  trendingFilter,
   sectorFilter,
   signalFilter,
-  openOnly,
-  showAdvanced,
   watchlist,
   costNotes,
   onCategoryChange,
-  onTrendingChange,
   onSectorChange,
   onSignalChange,
-  onOpenOnlyToggle,
   onLoadMore,
   onSelectAsset,
   onOpenPortfolio,
@@ -415,100 +404,6 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
     <div className="space-y-4">
       {/* 1. REDESIGNED VISUAL CATEGORY DOCK (RIGHT AT THE TOP — CLEAN, SPACIOUS & EFFORTLESS) */}
       <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_18px_rgba(17,17,17,0.03)] space-y-3.5">
-        {/* Collapsible Advanced Filter Drawer (Triggered from Top Header Bar Filter Button) */}
-        <AnimatePresence initial={false}>
-          {showAdvanced && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="overflow-hidden"
-            >
-              <div className="pb-3.5 border-b border-[#F1F5F9] space-y-2.5">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <span className="text-xs font-extrabold text-[#64748B]">ตัวกรองเพิ่มเติม</span>
-                  <button
-                    type="button"
-                    onClick={onOpenOnlyToggle}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
-                      openOnly
-                        ? 'bg-[#E8FBF0] border-[#00C853] text-[#008531]'
-                        : 'bg-[#F4F6FA] border-[#E2E7EE] text-[#475569]'
-                    }`}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        openOnly ? 'bg-[#00C853] animate-pulse' : 'bg-[#94A3B8]'
-                      }`}
-                    />
-                    <span>เฉพาะตลาดเปิดสด</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  <span className="text-xs font-bold text-[#64748B] shrink-0">Trending:</span>
-                  {[
-                    { id: 'NONE', label: 'ทั้งหมด' },
-                    { id: 'WHALE_RACE', label: 'วาฬซิ่ง' },
-                    { id: 'SMALL_CAP_ROCKET', label: 'หุ้นจิ๋วพุ่งแรง' },
-                    { id: 'NEAR_XD', label: 'ใกล้ขึ้น XD' },
-                    { id: 'TOP_GAINERS', label: 'บวกแรง' },
-                    { id: 'TOP_LOSERS', label: 'ดิ่งแรง' },
-                    { id: 'ETF_HIGH_DIV', label: 'ETF ปันผล 10%+' },
-                    { id: 'MOST_ACTIVE', label: 'ซื้อขายสูงสุด' },
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => onTrendingChange(t.id as TrendingFilter)}
-                      className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
-                        trendingFilter === t.id
-                          ? 'bg-[#5DF591] text-[#111111]'
-                          : 'bg-[#F4F6FA] text-[#475569] hover:bg-[#EAEFF5]'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-
-                {categoryFilter !== 'FOREX' && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                    <span className="text-xs font-bold text-[#64748B] shrink-0">กลุ่มธุรกิจ:</span>
-                    {[
-                      { id: 'ALL', label: 'ทุกกลุ่ม' },
-                      { id: 'TECH', label: 'Tech' },
-                      { id: 'COMM', label: 'Comm' },
-                      { id: 'CONSUMER', label: 'Consumer' },
-                      { id: 'CONSUMER_DEF', label: 'Defensive' },
-                      { id: 'HEALTHCARE', label: 'Healthcare' },
-                      { id: 'INDUSTRIALS', label: 'Industrials' },
-                      { id: 'MATERIALS', label: 'Materials' },
-                      { id: 'REAL_ESTATE', label: 'Real Estate' },
-                      { id: 'UTILITIES', label: 'Utilities' },
-                      { id: 'FINANCE', label: 'Finance' },
-                    ].map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => onSectorChange(s.id as SectorFilter)}
-                        className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
-                          sectorFilter === s.id
-                            ? 'bg-[#111111] text-white'
-                            : 'bg-white border border-[#E4E9F0] text-[#475569]'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <span className="text-xs font-black uppercase tracking-wider text-[#64748B]">
