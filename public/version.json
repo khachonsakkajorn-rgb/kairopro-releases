@@ -1,15 +1,15 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.18",
-  "releasedAt": "2026-12-02T15:16:00.000Z",
+  "version": "1.0.19",
+  "releasedAt": "2026-12-02T15:25:00.000Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.18",
-  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.18/KairoPro-1.0.18-Windows.exe",
-  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.18/KairoPro-1.0.18-macOS.dmg",
-  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.18/KairoPro-1.0.18-Android.apk",
+  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.19",
+  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.19/KairoPro-1.0.19-Windows.exe",
+  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.19/KairoPro-1.0.19-macOS.dmg",
+  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.19/KairoPro-1.0.19-Android.apk",
   "notesThai": [
-    "ระบบโหลดกราฟย้อนหลังไม่จำกัด (Infinite Left-Scroll Backfill): ยิ่งเลื่อนกราฟไปทางซ้าย ยิ่งโหลดแท่งเทียนจริงย้อนหลังเพิ่มอัตโนมัติทีละ ~500 แท่ง (2 ปี/ครั้ง สำหรับรายวัน, 5 ปี/ครั้ง สำหรับรายสัปดาห์, 15 ปี/ครั้ง สำหรับรายเดือน และ +500 แท่ง/ครั้ง จาก Binance สำหรับคริปโต) ย้อนได้ไกลสุดถึงวันเข้าตลาดจริง (IPO/Listing) โดยไม่กระตุกหรือเด้งกลับ",
-    "กราฟแท่งเทียน TradingView Lightweight-Charts แท้ (HTML5 Canvas 60fps) พร้อมโซนเข้าซื้อสีเหลือง, Magic Chart ตีเส้นแนวโน้ม-แนวรับ/แนวต้านจริง และแก้ข้อมูล OHLC ครบทุกตลาด 100% ทั้ง Desktop, Mobile และ Server",
-    "ปรับหน้าต่าง Update Center ให้พอดีหน้าจอทุกขนาด พร้อมย้ายช่องทางหลักเป็น github.com/mrkajorn/kairopro-releases"
+    "ปรับโฉมหน้าจอกราฟให้สะอาดตา สบายตา และเข้าใจง่ายใน 1 วินาที: เหลือปุ่มหลักแค่ แท่งเทียน/เส้น, แผน AI, Magic และเมนู ตัวชี้วัด ที่พับเก็บอย่างเป็นระเบียบ + ลบป้ายทับซ้อนบนแกนราคา + สรุป 3 ช่องเข้าใจง่าย (โซนเข้าซื้อ / เป้าทำกำไร / จุดตัดขาดทุน)",
+    "ระบบโหลดกราฟแท่งเทียนจริงย้อนหลังไม่จำกัด (Infinite Left-Scroll Backfill): ลากซ้ายเพื่อโหลดแท่งจริงเพิ่มอัตโนมัติทีละ ~500 แท่ง ย้อนได้จนถึงวันเข้าตลาดจริง (IPO/Listing) โดยไม่กระตุก",
+    "กราฟ TradingView Lightweight-Charts แท้ 60fps + แก้ข้อมูล OHLC จริงครบ 100% ทั้ง Desktop, Mobile และ Server"
   ]
 }
