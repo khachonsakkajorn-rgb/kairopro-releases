@@ -1,0 +1,54 @@
+name: Build & Attach macOS DMG to Latest Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-macos-dmg.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-dmg:
+    name: Build macOS Universal Installer (.dmg) on macos-14
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build KairoPro web bundle
+        run: npm run build
+
+      - name: Build macOS Universal Installer (.dmg)
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERTS }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$CSC_LINK" ]; then
+            npx electron-builder --mac --config electron-builder.json -c.mac.hardenedRuntime=true --publish never
+          else
+            CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --config electron-builder.json -c.mac.identity=null -c.mac.hardenedRuntime=false --publish never
+          fi
+
+      - name: Upload .dmg to Latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName')
+          DMG_FILE=$(ls release/*-macOS.dmg | head -n 1)
+          echo "Uploading $DMG_FILE to $TAG_NAME"
+          gh release upload "$TAG_NAME" "$DMG_FILE" -R "$GITHUB_REPOSITORY" --clobber
