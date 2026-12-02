@@ -1,0 +1,1475 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  TrendingUp,
+  ArrowLeftRight,
+  RefreshCw,
+  CheckCircle2,
+  Bell,
+  Wallet,
+  Scale,
+  Search,
+  X,
+  Loader2,
+  ArrowUpCircle,
+} from 'lucide-react';
+import { DEFAULT_USD_THB_RATE } from './data/stocks';
+import { APP_VERSION } from './data/appVersion';
+import {
+  AlertConditionType,
+  AlertNotificationItem,
+  AlertRule,
+  AssetCategory,
+  FXCurrencyCode,
+  FXTimingAnalysis,
+  MarketClockStatus,
+  MarketPulseItem,
+  PortfolioTrade,
+  RawCandle,
+  SectorFilter,
+  SessionState,
+  SignalAction,
+  TrendingFilter,
+  UniverseAssetItem,
+  UserGuidePrefs,
+} from './types';
+import { FX_CURRENCY_METAS, analyzeFXTiming } from './utils/technicalAnalysis';
+import { computePortfolioSummary } from './utils/portfolioEngine';
+import { AssetLogoAvatar, SignalScannerView } from './components/SignalScannerView';
+import { FXTimingView } from './components/FXTimingView';
+import { PortfolioView } from './components/PortfolioView';
+import { ToolsView } from './components/ToolsView';
+import { StockDetailSheet } from './components/StockDetailSheet';
+import {
+  AlertCenterDrawer,
+  CreateAssetAlertModal,
+  CreateFXAlertModal,
+} from './components/AlertCenterModal';
+import { AppUpdateModal } from './components/AppUpdateModal';
+import { formatAssetPrice, formatAssetSymbol, formatPercent } from './utils/format';
+import { apiFetch } from './engine/apiFetch';
+import {
+  loadLocalPrefsSync,
+  loadPrefsFromIdb,
+  pickNewestPrefs,
+  saveLocalPrefsSync,
+  savePrefsToIdb,
+} from './engine/localPrefsStore';
+
+type GuideTab = 'STOCKS' | 'PORTFOLIO' | 'TOOLS' | 'FX';
+
+interface ApiMultiFXItem {
+  code: FXCurrencyCode;
+  unit: number;
+  priceTHB: number;
+  changePercent: number;
+  session: SessionState;
+  candles: RawCandle[];
+}
+
+function playGentleAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    // ignore audio block
+  }
+}
+
+export const App: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<GuideTab>(() => {
+    try {
+      const saved = localStorage.getItem('dime_active_tab_v1') as GuideTab | null;
+      if (saved && ['STOCKS', 'PORTFOLIO', 'TOOLS', 'FX'].includes(saved)) return saved;
+    } catch {}
+    return 'STOCKS';
+  });
+  const [selectedFXCode, setSelectedFXCode] = useState<FXCurrencyCode>(() => {
+    try {
+      const saved = localStorage.getItem('dime_selected_fx_v1') as FXCurrencyCode | null;
+      if (saved) return saved;
+    } catch {}
+    return 'USD';
+  });
+
+  // Universe Query Filters
+  const [query, setQuery] = useState<string>('');
+  const [debouncedQuery, setDebouncedQuery] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'WATCHLIST' | AssetCategory>('ALL');
+  const [trendingFilter, setTrendingFilter] = useState<TrendingFilter>('NONE');
+  const [sectorFilter, setSectorFilter] = useState<SectorFilter>('ALL');
+  const [signalFilter, setSignalFilter] = useState<'ALL' | SignalAction>('ALL');
+  const [openOnly, setOpenOnly] = useState<boolean>(false);
+  const [sortBy, setSortBy] = useState<string>('POPULAR');
+  const [page, setPage] = useState<number>(1);
+
+  // Live Server Data
+  const [items, setItems] = useState<UniverseAssetItem[]>([]);
+  const [clocks, setClocks] = useState<MarketClockStatus[]>([]);
+  const [marketPulse, setMarketPulse] = useState<MarketPulseItem[]>([]);
+  const [counts, setCounts] = useState<{ entry: number; wait: number; exit: number }>({
+    entry: 0,
+    wait: 0,
+    exit: 0,
+  });
+  const [categoryTotals, setCategoryTotals] = useState<Record<string, number>>({});
+  const [filteredTotal, setFilteredTotal] = useState<number>(0);
+  const [hasMore, setHasMore] = useState<boolean>(false);
+  const [fxMap, setFxMap] = useState<Partial<Record<FXCurrencyCode, FXTimingAnalysis>>>({});
+  const [usdThbRate, setUsdThbRate] = useState<number>(DEFAULT_USD_THB_RATE);
+  const [loadingMarket, setLoadingMarket] = useState<boolean>(true);
+  const [lastUpdated, setLastUpdated] = useState<string>('');
+
+  // User Preferences & Alerts (Triple-layer persistent: localStorage + IndexedDB + Server Disk DB)
+  const [prefs, setPrefs] = useState<UserGuidePrefs>(() => loadLocalPrefsSync());
+  const prefsHydratedRef = useRef<boolean>(false);
+
+  const updatePrefs = useCallback(
+    (updater: (prev: UserGuidePrefs) => UserGuidePrefs) => {
+      setPrefs((prev) => ({
+        ...updater(prev),
+        updatedAt: Date.now(),
+      }));
+    },
+    []
+  );
+
+  // Stable refs for data that fetchUniverse needs but should NOT trigger re-creation
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+
+  const [selectedAsset, setSelectedAsset] = useState<UniverseAssetItem | null>(null);
+  const selectedAssetRef = useRef<UniverseAssetItem | null>(null);
+  selectedAssetRef.current = selectedAsset;
+  const [showAlertCenter, setShowAlertCenter] = useState<boolean>(false);
+  const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
+  const [hasAppUpdate, setHasAppUpdate] = useState<boolean>(false);
+  const [assetAlertModal, setAssetAlertModal] = useState<UniverseAssetItem | null>(null);
+  const [fxAlertModal, setFxAlertModal] = useState<FXTimingAnalysis | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Portfolio Trades Database & Live Map
+  const [trades, setTrades] = useState<PortfolioTrade[]>([]);
+  const tradesRef = useRef<PortfolioTrade[]>([]);
+  tradesRef.current = trades;
+  const [liveAssetMap, setLiveAssetMap] = useState<Record<string, UniverseAssetItem>>({});
+
+  useEffect(() => {
+    apiFetch('/api/portfolio/trades')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (Array.isArray(json?.trades)) setTrades(json.trades);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Track previous signal actions on watchlist to detect newly-entered Buy Zones!
+  const prevWatchSignalsRef = useRef<Record<string, SignalAction>>({});
+
+  // Persist active tab & selected FX code
+  useEffect(() => {
+    try {
+      localStorage.setItem('dime_active_tab_v1', activeTab);
+    } catch {}
+  }, [activeTab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('dime_selected_fx_v1', selectedFXCode);
+    } catch {}
+  }, [selectedFXCode]);
+
+  // Hydrate persistent user preferences from IndexedDB + Server Disk DB on startup
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      loadPrefsFromIdb(),
+      apiFetch('/api/user/prefs')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => (j?.prefs ? (j.prefs as UserGuidePrefs) : null))
+        .catch(() => null),
+    ])
+      .then(([idbPrefs, serverPrefs]) => {
+        if (!active) return;
+        const localNow = prefsRef.current;
+        const winner = pickNewestPrefs(localNow, idbPrefs, serverPrefs);
+        prefsHydratedRef.current = true;
+        if (
+          winner.updatedAt !== localNow.updatedAt ||
+          winner.watchlist.length !== localNow.watchlist.length ||
+          winner.alerts.length !== localNow.alerts.length
+        ) {
+          setPrefs(winner);
+          saveLocalPrefsSync(winner);
+          void savePrefsToIdb(winner);
+        }
+      })
+      .catch(() => {
+        prefsHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Save prefs to localStorage, IndexedDB, and persistent Server Disk DB on every change
+  useEffect(() => {
+    saveLocalPrefsSync(prefs);
+    void savePrefsToIdb(prefs);
+    if (!prefsHydratedRef.current && !prefs.updatedAt) return;
+    const t = setTimeout(() => {
+      apiFetch('/api/user/prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefs }),
+      }).catch(() => {});
+    }, 220);
+    return () => clearTimeout(t);
+  }, [prefs]);
+
+  // Ensure last-second saves flush even if the user closes the tab immediately
+  useEffect(() => {
+    const flush = () => {
+      const latest = prefsRef.current;
+      saveLocalPrefsSync(latest);
+      if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+        try {
+          navigator.sendBeacon(
+            '/api/user/prefs',
+            new Blob([JSON.stringify({ prefs: latest })], { type: 'application/json' })
+          );
+        } catch {}
+      }
+    };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, []);
+
+  // Debounce search query (90ms) for instant silky UX across 11,900+ symbols
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQuery(query);
+      setPage(1);
+    }, 90);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Scroll native app viewport to top when switching asset or tab
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [selectedAsset?.id, activeTab]);
+
+  // Persist selected asset in URL hash so refresh & browser Back button work naturally
+  useEffect(() => {
+    const syncFromHash = () => {
+      const h = window.location.hash;
+      if (h.startsWith('#asset=')) {
+        const id = decodeURIComponent(h.slice('#asset='.length));
+        if (id && selectedAssetRef.current?.id !== id) {
+          apiFetch(`/api/universe/detail?id=${encodeURIComponent(id)}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+              if (json?.item) setSelectedAsset(json.item);
+            })
+            .catch(() => {});
+        }
+      } else if (selectedAssetRef.current) {
+        setSelectedAsset(null);
+      }
+    };
+    syncFromHash();
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, []);
+
+  const selectAssetAndSyncHash = useCallback((asset: UniverseAssetItem | null) => {
+    setSelectedAsset(asset);
+    if (asset) {
+      const targetHash = `#asset=${encodeURIComponent(asset.id)}`;
+      if (window.location.hash !== targetHash) {
+        window.history.pushState(null, '', targetHash);
+      }
+    } else if (window.location.hash) {
+      window.history.pushState(null, '', window.location.pathname + window.location.search);
+    }
+  }, []);
+
+  const evaluateAlerts = useCallback(
+    (
+      trackedAssets: Record<string, UniverseAssetItem>,
+      nextFxMap: Partial<Record<FXCurrencyCode, FXTimingAnalysis>>
+    ) => {
+      const prev = prefsRef.current;
+      let changed = false;
+      const newNotifications: AlertNotificationItem[] = [];
+
+      // 1. Evaluate explicit user AlertRules
+      const nextAlerts = prev.alerts.map((rule) => {
+        if (!rule.enabled || rule.triggered) return rule;
+
+        let hit = false;
+        let title = '';
+        let message = '';
+
+        if (rule.targetType === 'ASSET') {
+          const a = trackedAssets[rule.targetId];
+          if (!a) return rule;
+          const symDisp = formatAssetSymbol(a.symbol, a.category);
+          if (rule.condition === 'PRICE_LTE' && rule.thresholdValue !== undefined) {
+            if (a.price <= rule.thresholdValue) {
+              hit = true;
+              title = `🎯 ${symDisp} ลงมาแตะราคาเป้าหมายแล้ว!`;
+              message = `ราคาล่าสุดอยู่ที่ ${formatAssetPrice(
+                a.price,
+                a
+              )} (เป้าที่ตั้งไว้ ≤ ${formatAssetPrice(rule.thresholdValue, a)})`;
+            }
+          } else if (rule.condition === 'PRICE_GTE' && rule.thresholdValue !== undefined) {
+            if (a.price >= rule.thresholdValue) {
+              hit = true;
+              title = `💰 ${symDisp} พุ่งแตะเป้าทำกำไรแล้ว!`;
+              message = `ราคาล่าสุดอยู่ที่ ${formatAssetPrice(
+                a.price,
+                a
+              )} (เป้าที่ตั้งไว้ ≥ ${formatAssetPrice(rule.thresholdValue, a)})`;
+            }
+          } else if (rule.condition === 'SIGNAL_ENTRY' && a.signal.action === 'ENTRY') {
+            hit = true;
+            title = `🟢 ${symDisp} เข้าโซนซื้อสะสม (Buy Zone)!`;
+            message = `${a.signal.headline}`;
+          } else if (rule.condition === 'SIGNAL_EXIT' && a.signal.action === 'EXIT') {
+            hit = true;
+            title = `🔴 ${symDisp} เข้าโซนแบ่งขาย / ระวัง!`;
+            message = `${a.signal.headline}`;
+          }
+        } else {
+          const fx = nextFxMap[rule.targetId as FXCurrencyCode];
+          if (fx && rule.thresholdValue !== undefined && fx.currentRate <= rule.thresholdValue) {
+            hit = true;
+            title = `${fx.meta.flag} เรท${fx.meta.currencyThai}ลงมาถึงเป้าแล้ว!`;
+            message = `เรทสดตอนนี้อยู่ที่ ฿${fx.currentRate.toFixed(
+              fx.meta.decimals
+            )} (เป้า ≤ ฿${rule.thresholdValue.toFixed(fx.meta.decimals)})`;
+          }
+        }
+
+        if (hit) {
+          changed = true;
+          const nowIso = new Date().toISOString();
+          newNotifications.push({
+            id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            ruleId: rule.id,
+            title,
+            message,
+            timestamp: nowIso,
+            read: false,
+            targetType: rule.targetType,
+            targetId: rule.targetId,
+          });
+          return { ...rule, triggered: true, triggeredAt: nowIso };
+        }
+
+        return rule;
+      });
+
+      // 2. Auto Watchlist Buy-Zone Transition Radar
+      if (prev.autoAlertWatchlistEntry) {
+        for (const wId of prev.watchlist) {
+          const a = trackedAssets[wId];
+          if (!a) continue;
+          const priorSig = prevWatchSignalsRef.current[a.id];
+          prevWatchSignalsRef.current[a.id] = a.signal.action;
+
+          if (priorSig && priorSig !== 'ENTRY' && a.signal.action === 'ENTRY') {
+            changed = true;
+            newNotifications.push({
+              id: `notif-watch-${Date.now()}-${a.symbol}`,
+              title: `★ รายการโปรด ${formatAssetSymbol(a.symbol, a.category)} เปลี่ยนเป็น "เข้าซื้อได้"!`,
+              message: `ราคาล่าสุด ${formatAssetPrice(a.price, a)} • ${a.signal.headline}`,
+              timestamp: new Date().toISOString(),
+              read: false,
+              targetType: 'ASSET',
+              targetId: a.id,
+            });
+          }
+        }
+      }
+
+      if (!changed) return;
+
+      if (newNotifications.length > 0) {
+        const latest = newNotifications[0];
+        setToast(latest.title);
+        if (prev.soundEnabled) playGentleAlertChime();
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          try {
+            new Notification(latest.title, { body: latest.message });
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      updatePrefs((curr) => ({
+        ...curr,
+        alerts: nextAlerts,
+        notifications: [...newNotifications, ...curr.notifications].slice(0, 50),
+      }));
+    },
+    []
+  );
+
+  const fxMapRef = useRef<Partial<Record<FXCurrencyCode, FXTimingAnalysis>>>({});
+  fxMapRef.current = fxMap;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const queryAbortRef = useRef<AbortController | null>(null);
+
+  const fetchUniverse = useCallback(
+    async (force = false) => {
+      if (queryAbortRef.current) queryAbortRef.current.abort();
+      const controller = new AbortController();
+      queryAbortRef.current = controller;
+
+      try {
+        const currentPrefs = prefsRef.current;
+        const alertAssetIds = currentPrefs.alerts
+          .filter((a) => a.targetType === 'ASSET' && a.enabled && !a.triggered)
+          .map((a) => a.targetId);
+        const portfolioAssetIds = Array.from(
+          new Set(tradesRef.current.map((t) => t.assetId || t.symbol).filter(Boolean))
+        );
+
+        const needFx =
+          force ||
+          Object.keys(fxMapRef.current).length === 0 ||
+          activeTabRef.current === 'FX';
+
+        const params = new URLSearchParams({
+          q: debouncedQuery,
+          category: categoryFilter,
+          trending: trendingFilter,
+          sector: sectorFilter,
+          signal: signalFilter,
+          openOnly: openOnly ? '1' : '0',
+          sort: sortBy,
+          page: String(page),
+          limit: '36',
+          includeFx: needFx ? '1' : '0',
+          watchlist: currentPrefs.watchlist.join(','),
+          alertIds: alertAssetIds.join(','),
+          portfolioIds: portfolioAssetIds.join(','),
+          selectedId: selectedAssetRef.current?.id || '',
+        });
+        if (force) params.set('force', '1');
+
+        const res = await apiFetch(`/api/universe/query?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (controller.signal.aborted) return;
+
+        const nextItems: UniverseAssetItem[] = json.items || [];
+        setItems(nextItems);
+        setClocks(json.clocks || []);
+        setMarketPulse(json.marketPulse || []);
+        setCounts(json.counts || { entry: 0, wait: 0, exit: 0 });
+        setCategoryTotals(json.categoryTotals || {});
+        setFilteredTotal(json.filteredTotal || 0);
+        setHasMore(Boolean(json.hasMore));
+
+        // Update liveAssetMap for real-time Portfolio P&L
+        setLiveAssetMap((prevMap) => {
+          const next = { ...prevMap, ...(json.trackedItems || {}) };
+          for (const it of nextItems) {
+            next[it.id] = it;
+            next[it.symbol] = it;
+          }
+          return next;
+        });
+
+        // Keep selectedAsset live-synced (price only, same ref if no price change!)
+        const curr = selectedAssetRef.current;
+        if (curr) {
+          const updated =
+            json.trackedItems?.[curr.id] ||
+            (json.items as UniverseAssetItem[])?.find((x) => x.id === curr.id);
+          if (updated && (updated.price !== curr.price || updated.changePercent !== curr.changePercent)) {
+            setSelectedAsset({ ...curr, price: updated.price, changePercent: updated.changePercent, session: updated.session, sessionLabelThai: updated.sessionLabelThai, extPrice: updated.extPrice, extChangePercent: updated.extChangePercent, extLabel: updated.extLabel });
+          }
+        }
+
+        // Build FX Map ONLY when FX data was requested (saves 163 KB + CPU on every search/filter!)
+        let activeFxMap = fxMapRef.current;
+        if (json.fxCurrencies) {
+          const fxCurrencies: Partial<Record<FXCurrencyCode, ApiMultiFXItem>> =
+            json.fxCurrencies || {};
+          const dxy = json.dxy;
+          const nextFxMap: Partial<Record<FXCurrencyCode, FXTimingAnalysis>> = {};
+
+          for (const meta of FX_CURRENCY_METAS) {
+            const rawFx = fxCurrencies[meta.code];
+            if (rawFx && rawFx.candles?.length) {
+              const analyzed = analyzeFXTiming(
+                meta,
+                rawFx.candles,
+                rawFx.priceTHB,
+                rawFx.changePercent,
+                dxy?.price ?? null,
+                dxy?.changePercent ?? null
+              );
+              analyzed.session = rawFx.session;
+              nextFxMap[meta.code] = analyzed;
+              if (meta.code === 'USD') {
+                setUsdThbRate(rawFx.priceTHB);
+              }
+            }
+          }
+          activeFxMap = nextFxMap;
+          setFxMap(nextFxMap);
+        }
+
+        // Evaluate real-time alerts
+        evaluateAlerts(json.trackedItems || {}, activeFxMap);
+
+        setLastUpdated(
+          new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error('Universe sync error:', err);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingMarket(false);
+        }
+      }
+    },
+    [
+      debouncedQuery,
+      categoryFilter,
+      trendingFilter,
+      sectorFilter,
+      signalFilter,
+      openOnly,
+      sortBy,
+      page,
+      evaluateAlerts,
+    ]
+  );
+
+  const hasActiveMarketRef = useRef(true);
+  useEffect(() => {
+    hasActiveMarketRef.current =
+      clocks.length === 0 ||
+      clocks.some(
+        (c) =>
+          c.state === 'OPEN' ||
+          c.state === 'PRE_MARKET' ||
+          c.state === 'POST_MARKET'
+      );
+  }, [clocks]);
+
+  const itemsRef = useRef<UniverseAssetItem[]>([]);
+  itemsRef.current = items;
+
+  // Adaptive Full Universe Polling: 20s when active, 45s when closed (rankings/signals/clocks)
+  useEffect(() => {
+    let active = true;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = () => {
+      if (!active) return;
+      const delay = hasActiveMarketRef.current ? 20000 : 45000;
+      timerId = setTimeout(async () => {
+        if (!active) return;
+        await fetchUniverse(false);
+        scheduleNext();
+      }, delay);
+    };
+
+    fetchUniverse(false).finally(() => {
+      scheduleNext();
+    });
+
+    return () => {
+      active = false;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [fetchUniverse]);
+
+  // TRUE Real-Time 3-Second Live Price Ticker for all visible cards, portfolio & market pulse!
+  useEffect(() => {
+    let active = true;
+    let inFlight = false;
+
+    const tickLivePrices = async () => {
+      if (!active || inFlight || document.hidden) return;
+      const idSet = new Set<string>();
+      for (const it of itemsRef.current.slice(0, 30)) idSet.add(it.id);
+      if (selectedAssetRef.current) idSet.add(selectedAssetRef.current.id);
+      for (const t of tradesRef.current) {
+        if (t.assetId) idSet.add(t.assetId);
+      }
+      for (const w of prefsRef.current.watchlist.slice(0, 10)) idSet.add(w);
+      const ids = Array.from(idSet).slice(0, 45);
+      if (ids.length === 0) return;
+
+      inFlight = true;
+      try {
+        const res = await apiFetch(`/api/universe/live-batch?ids=${encodeURIComponent(ids.join(','))}`);
+        if (!res.ok || !active) return;
+        const json = await res.json();
+        const quotes = (json.quotes || {}) as Record<
+          string,
+          {
+            price: number;
+            changePercent: number;
+            extPrice: number | null;
+            extChangePercent: number | null;
+            extLabel: string | null;
+            dayHigh: number | null;
+            dayLow: number | null;
+          }
+        >;
+
+        if (Array.isArray(json.marketPulse) && json.marketPulse.length > 0) {
+          setMarketPulse(json.marketPulse);
+        }
+
+        setItems((prev) => {
+          let changed = false;
+          const next = prev.map((it) => {
+            const q = quotes[it.id];
+            if (!q) return it;
+            if (
+              q.price === it.price &&
+              q.changePercent === it.changePercent &&
+              q.extPrice === it.extPrice &&
+              q.extChangePercent === it.extChangePercent
+            ) {
+              return it;
+            }
+            changed = true;
+            return {
+              ...it,
+              price: q.price,
+              changePercent: q.changePercent,
+              extPrice: q.extPrice,
+              extChangePercent: q.extChangePercent,
+              extLabel: q.extLabel,
+              dayHigh: q.dayHigh ?? it.dayHigh,
+              dayLow: q.dayLow ?? it.dayLow,
+            };
+          });
+          return changed ? next : prev;
+        });
+
+        setLiveAssetMap((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const [id, q] of Object.entries(quotes)) {
+            const cur = next[id];
+            if (!cur) continue;
+            if (cur.price !== q.price || cur.changePercent !== q.changePercent || cur.extPrice !== q.extPrice) {
+              changed = true;
+              next[id] = {
+                ...cur,
+                price: q.price,
+                changePercent: q.changePercent,
+                extPrice: q.extPrice,
+                extChangePercent: q.extChangePercent,
+                extLabel: q.extLabel,
+              };
+            }
+          }
+          return changed ? next : prev;
+        });
+
+        setSelectedAsset((prev) => {
+          if (!prev) return prev;
+          const q = quotes[prev.id];
+          if (!q) return prev;
+          if (
+            q.price === prev.price &&
+            q.changePercent === prev.changePercent &&
+            q.extPrice === prev.extPrice
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            price: q.price,
+            changePercent: q.changePercent,
+            extPrice: q.extPrice,
+            extChangePercent: q.extChangePercent,
+            extLabel: q.extLabel,
+          };
+        });
+
+        setLastUpdated(
+          new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+      } catch {
+        // ignore transient tick errors
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = setInterval(tickLivePrices, 3000);
+    const onVisChange = () => {
+      if (!document.hidden) tickLivePrices();
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, []);
+
+  const handleToggleWatchlist = (assetId: string) => {
+    updatePrefs((prev) => {
+      const exists = prev.watchlist.includes(assetId);
+      return {
+        ...prev,
+        watchlist: exists
+          ? prev.watchlist.filter((x) => x !== assetId)
+          : [assetId, ...prev.watchlist],
+      };
+    });
+  };
+
+  const handleSaveCostNote = (assetId: string, cost: number | null) => {
+    updatePrefs((prev) => {
+      const next = { ...(prev.costNotes || {}) };
+      if (cost === null) delete next[assetId];
+      else next[assetId] = cost;
+      return { ...prev, costNotes: next };
+    });
+    setToast(cost ? 'บันทึกต้นทุนเรียบร้อย' : 'ลบต้นทุนแล้ว');
+  };
+
+  const handleAddTrade = async (tradeData: Omit<PortfolioTrade, 'id' | 'createdAt'>) => {
+    const res = await apiFetch('/api/portfolio/trades', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tradeData),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      setToast(json.error || 'บันทึกรายการไม่สำเร็จ');
+      return;
+    }
+    setTrades(json.trades || []);
+    setToast(`บันทึก ${tradeData.side === 'BUY' ? 'ซื้อ' : 'ขาย'} ${tradeData.symbol} ลงพอร์ตแล้ว`);
+    fetchUniverse(false);
+  };
+
+  const handleDeleteTrade = async (id: string) => {
+    const res = await apiFetch(`/api/portfolio/trades?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    const json = await res.json();
+    if (json.ok) {
+      setTrades(json.trades || []);
+      setToast('ลบรายการออกจากฐานข้อมูลพอร์ตแล้ว');
+    }
+  };
+
+  const handleCreateAssetAlert = (
+    asset: UniverseAssetItem,
+    condition: AlertConditionType,
+    thresholdValue?: number
+  ) => {
+    const symDisp = formatAssetSymbol(asset.symbol, asset.category);
+    const newRule: AlertRule = {
+      id: `rule-${Date.now()}`,
+      targetType: 'ASSET',
+      targetId: asset.id,
+      symbolLabel: symDisp,
+      category: asset.category,
+      currency: asset.currency,
+      quoteCurrency: asset.quoteCurrency,
+      priceDecimals: asset.priceDecimals,
+      condition,
+      thresholdValue,
+      enabled: true,
+      triggered: false,
+      createdAt: new Date().toISOString(),
+    };
+    updatePrefs((prev) => ({
+      ...prev,
+      alerts: [newRule, ...prev.alerts],
+      watchlist: prev.watchlist.includes(asset.id)
+        ? prev.watchlist
+        : [asset.id, ...prev.watchlist],
+    }));
+    setToast(`ตั้งแจ้งเตือนสดสำหรับ ${symDisp} เรียบร้อย!`);
+  };
+
+  const handleCreateFXAlert = (code: FXCurrencyCode, targetRate: number) => {
+    const newRule: AlertRule = {
+      id: `rule-fx-${Date.now()}`,
+      targetType: 'FX',
+      targetId: code,
+      symbolLabel: code === 'JPY' ? '100 JPY' : code === 'KRW' ? '1,000 KRW' : code === 'INR' ? '100 INR' : code,
+      currency: 'THB',
+      condition: 'FX_LTE',
+      thresholdValue: targetRate,
+      enabled: true,
+      triggered: false,
+      createdAt: new Date().toISOString(),
+    };
+    updatePrefs((prev) => ({
+      ...prev,
+      alerts: [newRule, ...prev.alerts],
+    }));
+    setToast(`ตั้งเตือนเมื่อเรท ${code} ≤ ฿${targetRate} เรียบร้อย!`);
+  };
+
+  const unreadCount = prefs.notifications.filter((n) => !n.read).length;
+  const activeAlertsCount = prefs.alerts.filter((a) => a.enabled && !a.triggered).length;
+  const goodFxCount = Object.values(fxMap).filter(
+    (x) => x?.verdict === 'EXCHANGE_NOW'
+  ).length;
+
+  // Live Portfolio Summary & exact matching holding for the currently opened asset
+  const portfolioSummary = useMemo(
+    () => computePortfolioSummary(trades, liveAssetMap, usdThbRate),
+    [trades, liveAssetMap, usdThbRate]
+  );
+
+  const selectedHolding = useMemo(() => {
+    if (!selectedAsset) return null;
+    const symUp = selectedAsset.symbol.toUpperCase();
+    return (
+      portfolioSummary.holdings.find(
+        (h) => h.assetId === selectedAsset.id || h.symbol.toUpperCase() === symUp
+      ) || null
+    );
+  }, [portfolioSummary.holdings, selectedAsset]);
+
+  // Global Header Omni-Search state (works instantly from ANY tab or detail page!)
+  const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [quickResults, setQuickResults] = useState<UniverseAssetItem[]>([]);
+  const [searchingQuick, setSearchingQuick] = useState<boolean>(false);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDocDown = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSearchOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setQuickResults([]);
+      setSearchingQuick(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setSearchingQuick(true);
+    const t = setTimeout(() => {
+      apiFetch(
+        `/api/universe/query?q=${encodeURIComponent(trimmed)}&limit=8&includeFx=0`,
+        { signal: ctrl.signal }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (!ctrl.signal.aborted && Array.isArray(json?.items)) {
+            setQuickResults(json.items);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!ctrl.signal.aborted) setSearchingQuick(false);
+        });
+    }, 110);
+    return () => {
+      clearTimeout(t);
+      ctrl.abort();
+    };
+  }, [query]);
+
+  const navItems: Array<{
+    id: GuideTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    dot?: boolean;
+  }> = [
+    { id: 'STOCKS', label: 'ตลาด', icon: <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    {
+      id: 'PORTFOLIO',
+      label: 'พอร์ต',
+      icon: <Wallet className="w-4 h-4 sm:w-5 sm:h-5" />,
+      badge: trades.length > 0 ? trades.length : undefined,
+    },
+    { id: 'TOOLS', label: 'เทียบ', icon: <Scale className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    {
+      id: 'FX',
+      label: 'แลกเงิน',
+      icon: <ArrowLeftRight className="w-4 h-4 sm:w-5 sm:h-5" />,
+      dot: goodFxCount > 0,
+    },
+  ];
+
+  return (
+    <div className="h-[100dvh] w-full flex flex-col overflow-hidden bg-[#F4F6FA] text-[#111111]">
+      {/* PRO NATIVE APP TOP BAR WITH INTEGRATED UNIVERSAL OMNI-SEARCH */}
+      <header className="shrink-0 z-40 bg-white/95 backdrop-blur-xl border-b border-[#EAEEF4]">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-7 h-15 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Brand: KairoPro */}
+          <button
+            type="button"
+            onClick={() => {
+              selectAssetAndSyncHash(null);
+              setActiveTab('STOCKS');
+              setSearchOpen(false);
+            }}
+            className="flex items-center gap-2.5 cursor-pointer shrink-0"
+          >
+            <div className="relative w-9 h-9 rounded-2xl bg-[#111111] flex items-center justify-center shadow-xs shrink-0">
+              <span className="text-[#5DF591] font-black text-base tracking-tighter leading-none">
+                K
+              </span>
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00C853] opacity-65" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#00C853] border-2 border-white" />
+              </span>
+            </div>
+            <div className="hidden sm:flex flex-col items-start leading-none">
+              <div className="font-black text-lg tracking-tight text-[#111111]">
+                Kairo<span className="text-[#00B843]">Pro</span>
+              </div>
+              <span className="text-[9.5px] font-bold text-[#94A3B8] tracking-wide mt-0.5">
+                © Mr.KAJORN
+              </span>
+            </div>
+          </button>
+
+          {/* Universal Omni-Search Bar (Accessible from EVERY tab & detail page!) */}
+          <div ref={searchBoxRef} className="relative flex-1 min-w-0 max-w-xl">
+            <Search className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSearchOpen(true);
+              }}
+              placeholder="ค้นหาหุ้น, ETF, ทอง, ฟอเร็กซ์ (NVDA, PTT, EUR/USD)..."
+              className="w-full pl-9 pr-9 py-2 rounded-full bg-[#F4F6FA] border border-[#E5EAF0] focus:border-[#111111] focus:bg-white text-xs sm:text-sm font-medium text-[#111111] placeholder:text-[#94A3B8] transition"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setQuickResults([]);
+                }}
+                aria-label="ล้างคำค้นหา"
+                className="w-6 h-6 rounded-full bg-[#E2E8F0] hover:bg-[#CBD5E1] text-[#334155] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {/* Instant Search Results Dropdown (Works on Portfolio, FX, Tools, Detail & Market!) */}
+            <AnimatePresence>
+              {searchOpen && query.trim().length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 4 }}
+                  transition={{ duration: 0.14 }}
+                  className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_18px_48px_rgba(15,23,42,0.16)] overflow-hidden"
+                >
+                  {searchingQuick && quickResults.length === 0 ? (
+                    <div className="py-6 flex items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#00B843]" />
+                      <span>กำลังค้นหาสินทรัพย์...</span>
+                    </div>
+                  ) : quickResults.length === 0 ? (
+                    <div className="py-6 text-center text-xs font-semibold text-[#64748B]">
+                      ไม่พบสินทรัพย์ที่ตรงกับ “{query.trim()}”
+                    </div>
+                  ) : (
+                    <div className="max-h-[60vh] overflow-y-auto divide-y divide-[#F1F5F9]">
+                      {quickResults.map((resAsset) => {
+                        const isUp = resAsset.changePercent >= 0;
+                        const sigDot =
+                          resAsset.signal.action === 'ENTRY'
+                            ? 'bg-[#00C853]'
+                            : resAsset.signal.action === 'WAIT'
+                            ? 'bg-[#F59E0B]'
+                            : 'bg-[#EB3B5A]';
+                        return (
+                          <button
+                            key={resAsset.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchOpen(false);
+                              selectAssetAndSyncHash(resAsset);
+                            }}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-[#F4F6FA] text-left transition cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <AssetLogoAvatar asset={resAsset} />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-sm font-black text-[#111111] truncate">
+                                    {formatAssetSymbol(resAsset.symbol, resAsset.category)}
+                                  </span>
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${sigDot}`} />
+                                </div>
+                                <div className="text-[11px] font-medium text-[#64748B] truncate">
+                                  {resAsset.name}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="text-right shrink-0 tabular-nums">
+                              <div className="text-sm font-black text-[#111111]">
+                                {formatAssetPrice(resAsset.price, resAsset)}
+                              </div>
+                              <div
+                                className={`text-[11px] font-extrabold ${
+                                  isUp ? 'text-[#009939]' : 'text-[#E11D48]'
+                                }`}
+                              >
+                                {formatPercent(resAsset.changePercent)}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Right Utility Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {lastUpdated && (
+              <span className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F4F6FA] border border-[#EAEEF4] text-[11px] font-bold text-[#64748B] tabular-nums">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#00C853]" />
+                {lastUpdated}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowUpdateModal(true)}
+              className={`relative h-9 px-2.5 sm:px-3 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 tabular-nums ${
+                hasAppUpdate
+                  ? 'bg-[#EEFCF3] border-[#00C853] text-[#008531]'
+                  : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#E5EAF0] text-[#475569] hover:text-[#111111]'
+              }`}
+              title="ตรวจสอบอัปเดตซอฟต์แวร์ KairoPro"
+              aria-label="ตรวจสอบอัปเดตซอฟต์แวร์"
+            >
+              <ArrowUpCircle
+                className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-[#00B843]' : 'text-[#64748B]'}`}
+              />
+              <span className="hidden sm:inline">v{APP_VERSION}</span>
+              {hasAppUpdate && (
+                <span className="w-2 h-2 rounded-full bg-[#00C853] animate-pulse" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fetchUniverse(true)}
+              className="w-9 h-9 rounded-full bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E5EAF0] text-[#111111] flex items-center justify-center transition cursor-pointer shrink-0"
+              title={lastUpdated ? `ซิงก์สดล่าสุด ${lastUpdated} (คลิกเพื่อรีเฟรช)` : 'รีเฟรชข้อมูลสด'}
+              aria-label="รีเฟรชข้อมูลสด"
+            >
+              <RefreshCw
+                className={`w-4 h-4 text-[#00B843] ${loadingMarket ? 'animate-spin' : ''}`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowAlertCenter(true)}
+              className="relative w-9 h-9 rounded-full bg-[#111111] hover:bg-[#262626] text-white flex items-center justify-center transition cursor-pointer shrink-0"
+              title="ศูนย์แจ้งเตือน"
+              aria-label="ศูนย์แจ้งเตือน"
+            >
+              <Bell className="w-4 h-4 text-[#5DF591]" />
+              {(unreadCount > 0 || activeAlertsCount > 0) && (
+                <span
+                  className={`absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full text-[9px] font-black flex items-center justify-center border-2 border-white ${
+                    unreadCount > 0
+                      ? 'bg-[#EB3B5A] text-white'
+                      : 'bg-[#5DF591] text-[#111111]'
+                  }`}
+                >
+                  {unreadCount > 0 ? unreadCount : activeAlertsCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Live Toast Banner */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: -20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -16, scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 28 }}
+            onClick={() => setShowAlertCenter(true)}
+            className="fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] rounded-full bg-[#111111] text-white px-4 py-3 shadow-xl flex items-center gap-2.5 font-bold text-xs cursor-pointer"
+          >
+            <CheckCircle2 className="w-4 h-4 text-[#5DF591] shrink-0" />
+            <span className="truncate">{toast}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* NATIVE INTERNAL SCROLL CANVAS (STRICT OVERFLOW-X-HIDDEN FOR ALL DEVICES) */}
+      <div
+        ref={mainScrollRef}
+        className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain"
+      >
+        <main className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 lg:px-7 pt-4 sm:pt-5 pb-28">
+          <AnimatePresence mode="wait">
+            {selectedAsset ? (
+              <motion.div
+                key={`detail-${selectedAsset.id}`}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.2 }}
+              >
+                <StockDetailSheet
+                  asset={selectedAsset}
+                  fxRate={usdThbRate}
+                  holding={selectedHolding}
+                  isStarred={
+                    prefs.watchlist.includes(selectedAsset.id) ||
+                    prefs.watchlist.includes(selectedAsset.symbol)
+                  }
+                  savedCost={
+                    prefs.costNotes[selectedAsset.id] ?? prefs.costNotes[selectedAsset.symbol]
+                  }
+                  geminiApiKey={prefs.geminiApiKey}
+                  onSaveGeminiKey={(key) =>
+                    updatePrefs((p) => ({ ...p, geminiApiKey: key || undefined }))
+                  }
+                  onBack={() => selectAssetAndSyncHash(null)}
+                  onToggleStar={() => handleToggleWatchlist(selectedAsset.id)}
+                  onSaveCostNote={(cost) => handleSaveCostNote(selectedAsset.id, cost)}
+                  onOpenCreateAlert={() => setAssetAlertModal(selectedAsset)}
+                />
+              </motion.div>
+            ) : activeTab === 'STOCKS' ? (
+              <motion.div
+                key="stocks-view"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.18 }}
+              >
+                <SignalScannerView
+                  items={items}
+                  loading={loadingMarket}
+                  clocks={clocks}
+                  marketPulse={marketPulse}
+                  counts={counts}
+                  categoryTotals={categoryTotals}
+                  filteredTotal={filteredTotal}
+                  hasMore={hasMore}
+                  portfolioSummary={portfolioSummary}
+                  categoryFilter={categoryFilter}
+                  trendingFilter={trendingFilter}
+                  sectorFilter={sectorFilter}
+                  signalFilter={signalFilter}
+                  openOnly={openOnly}
+                  sortBy={sortBy}
+                  watchlist={prefs.watchlist}
+                  costNotes={prefs.costNotes}
+                  onCategoryChange={(c) => {
+                    const isFxSector = sectorFilter.startsWith('FX_');
+                    if (c === 'FOREX' && !isFxSector) {
+                      setSectorFilter('ALL');
+                    } else if (c !== 'FOREX' && isFxSector) {
+                      setSectorFilter('ALL');
+                    }
+                    setCategoryFilter(c);
+                    setPage(1);
+                  }}
+                  onTrendingChange={(t) => {
+                    setTrendingFilter(t);
+                    setPage(1);
+                  }}
+                  onSectorChange={(s) => {
+                    setSectorFilter(s);
+                    setPage(1);
+                  }}
+                  onSignalChange={(s) => {
+                    setSignalFilter(s);
+                    setPage(1);
+                  }}
+                  onOpenOnlyToggle={() => {
+                    setOpenOnly((v) => !v);
+                    setPage(1);
+                  }}
+                  onSortChange={(s) => {
+                    setSortBy(s);
+                    setPage(1);
+                  }}
+                  onLoadMore={() => setPage((p) => p + 1)}
+                  onSelectAsset={(a) => selectAssetAndSyncHash(a)}
+                  onOpenPortfolio={() => setActiveTab('PORTFOLIO')}
+                  onToggleWatchlist={handleToggleWatchlist}
+                  onQuickCreateAlert={(a) => setAssetAlertModal(a)}
+                />
+              </motion.div>
+            ) : activeTab === 'PORTFOLIO' ? (
+              <motion.div
+                key="portfolio-view"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.18 }}
+              >
+                <PortfolioView
+                  trades={trades}
+                  liveAssetMap={liveAssetMap}
+                  usdThbRate={usdThbRate}
+                  watchlist={prefs.watchlist}
+                  geminiApiKey={prefs.geminiApiKey}
+                  onSaveGeminiKey={(key) =>
+                    updatePrefs((p) => ({ ...p, geminiApiKey: key || undefined }))
+                  }
+                  onAddTrade={handleAddTrade}
+                  onDeleteTrade={handleDeleteTrade}
+                  onSelectAsset={(a) => selectAssetAndSyncHash(a)}
+                />
+              </motion.div>
+            ) : activeTab === 'TOOLS' ? (
+              <motion.div
+                key="tools-view"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.18 }}
+              >
+                <ToolsView
+                  usdThbRate={usdThbRate}
+                  onSelectAsset={(a) => selectAssetAndSyncHash(a)}
+                />
+              </motion.div>
+            ) : (
+              <motion.div
+                key="fx-view"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.18 }}
+              >
+                <FXTimingView
+                  fxMap={fxMap}
+                  selectedCode={selectedFXCode}
+                  onSelectCode={setSelectedFXCode}
+                  onOpenFXAlert={(fx) => setFxAlertModal(fx)}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Subtle Copyright Footer */}
+          <footer className="mt-8 pt-4 border-t border-[#E5EAF0]/70 flex items-center justify-center gap-2 text-[11px] font-semibold text-[#94A3B8] flex-wrap">
+            <span>© {new Date().getFullYear()} Mr.KAJORN</span>
+            <span>•</span>
+            <span>KairoPro — สงวนลิขสิทธิ์</span>
+            <span>•</span>
+            <button
+              type="button"
+              onClick={() => setShowUpdateModal(true)}
+              className="hover:text-[#111111] underline decoration-dotted underline-offset-2 transition cursor-pointer tabular-nums"
+            >
+              v{APP_VERSION} (อัปเดตซอฟต์แวร์)
+            </button>
+          </footer>
+        </main>
+      </div>
+
+      {/* UNIVERSAL FLOATING BOTTOM NAVIGATION DOCK (RESPONSIVE FOR iPHONE & MACBOOK) */}
+      <div className="fixed bottom-3 inset-x-0 z-30 flex justify-center px-3 pointer-events-none">
+        <nav className="pointer-events-auto w-full max-w-[440px] bg-white/95 backdrop-blur-xl border border-[#E2E8F0] rounded-3xl sm:rounded-full p-1.5 shadow-[0_12px_36px_rgba(15,23,42,0.12)] grid grid-cols-4 gap-1">
+          {navItems.map((tab) => {
+            const active = !selectedAsset && activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  selectAssetAndSyncHash(null);
+                  setActiveTab(tab.id);
+                }}
+                className={`relative py-2 px-1.5 sm:px-2.5 rounded-2xl sm:rounded-full flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition cursor-pointer ${
+                  active
+                    ? 'bg-[#111111] text-[#5DF591] shadow-sm'
+                    : 'text-[#64748B] hover:text-[#111111] hover:bg-[#F4F6FA]'
+                }`}
+              >
+                {tab.icon}
+                <span className="text-[10px] sm:text-xs font-extrabold leading-none whitespace-nowrap">
+                  {tab.label}
+                </span>
+                {tab.badge !== undefined && (
+                  <span className="absolute top-1 right-2 sm:static min-w-[15px] h-[15px] sm:h-4 px-1 rounded-full bg-[#5DF591] text-[#111111] text-[9px] font-black flex items-center justify-center">
+                    {tab.badge}
+                  </span>
+                )}
+                {tab.dot && !active && (
+                  <span className="absolute top-1.5 right-2.5 sm:static w-1.5 h-1.5 rounded-full bg-[#00C853] shrink-0" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Modals & Drawers */}
+      {showAlertCenter && (
+        <AlertCenterDrawer
+          alerts={prefs.alerts}
+          notifications={prefs.notifications}
+          autoAlertWatchlistEntry={prefs.autoAlertWatchlistEntry}
+          soundEnabled={prefs.soundEnabled}
+          onClose={() => setShowAlertCenter(false)}
+          onMarkAllRead={() =>
+            updatePrefs((p) => ({
+              ...p,
+              notifications: p.notifications.map((n) => ({ ...n, read: true })),
+            }))
+          }
+          onClearNotifications={() =>
+            updatePrefs((p) => ({ ...p, notifications: [] }))
+          }
+          onDeleteAlert={(id) =>
+            updatePrefs((p) => ({ ...p, alerts: p.alerts.filter((a) => a.id !== id) }))
+          }
+          onToggleAlert={(id) =>
+            updatePrefs((p) => ({
+              ...p,
+              alerts: p.alerts.map((a) =>
+                a.id === id
+                  ? {
+                      ...a,
+                      enabled: a.triggered ? true : !a.enabled,
+                      triggered: false,
+                    }
+                  : a
+              ),
+            }))
+          }
+          onToggleAutoWatchlist={() =>
+            updatePrefs((p) => ({
+              ...p,
+              autoAlertWatchlistEntry: !p.autoAlertWatchlistEntry,
+            }))
+          }
+          onToggleSound={() =>
+            updatePrefs((p) => ({ ...p, soundEnabled: !p.soundEnabled }))
+          }
+          onNavigateTarget={async (type, targetId) => {
+            if (type === 'FX') {
+              setSelectedAsset(null);
+              setActiveTab('FX');
+              setSelectedFXCode(targetId as FXCurrencyCode);
+            } else {
+              try {
+                const res = await apiFetch(
+                  `/api/universe/detail?id=${encodeURIComponent(targetId)}`
+                );
+                const json = await res.json();
+                if (json?.item) setSelectedAsset(json.item);
+              } catch {
+                // ignore
+              }
+            }
+          }}
+        />
+      )}
+
+      {assetAlertModal && (
+        <CreateAssetAlertModal
+          asset={assetAlertModal}
+          onClose={() => setAssetAlertModal(null)}
+          onCreate={(cond, val) => handleCreateAssetAlert(assetAlertModal, cond, val)}
+        />
+      )}
+
+      {fxAlertModal && (
+        <CreateFXAlertModal
+          fx={fxAlertModal}
+          onClose={() => setFxAlertModal(null)}
+          onCreate={handleCreateFXAlert}
+        />
+      )}
+
+      <AppUpdateModal
+        open={showUpdateModal}
+        onClose={() => setShowUpdateModal(false)}
+        onUpdateAvailableChange={(avail) => setHasAppUpdate(avail)}
+      />
+    </div>
+  );
+};
+
+export default App;

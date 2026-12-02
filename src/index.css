@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #F6F8FB;
+    color: #111111;
+    letter-spacing: -0.01em;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  button:focus,
+  input:focus,
+  select:focus {
+    outline: none;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(17, 17, 17, 0.15);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(17, 17, 17, 0.3);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* ── Price Flash Animations ─────────────────────────── */
+@keyframes price-flash-up {
+  0%   { background-color: rgba(93, 245, 145, 0.72); color: #006B27; transform: scale(1.03); box-shadow: 0 0 12px rgba(93, 245, 145, 0.55); }
+  45%  { background-color: rgba(93, 245, 145, 0.38); transform: scale(1.01); }
+  100% { background-color: transparent; transform: scale(1); box-shadow: none; }
+}
+@keyframes price-flash-down {
+  0%   { background-color: rgba(225, 29, 72, 0.32); color: #BE123C; transform: scale(1.03); box-shadow: 0 0 12px rgba(225, 29, 72, 0.28); }
+  45%  { background-color: rgba(225, 29, 72, 0.16); transform: scale(1.01); }
+  100% { background-color: transparent; transform: scale(1); box-shadow: none; }
+}
+.price-flash-up {
+  animation: price-flash-up 1.15s cubic-bezier(0.22, 1, 0.36, 1);
+  border-radius: 8px;
+}
+.price-flash-down {
+  animation: price-flash-down 1.15s cubic-bezier(0.22, 1, 0.36, 1);
+  border-radius: 8px;
+}
+
+/* ── Shimmer skeleton ───────────────────────────────── */
+@keyframes shimmer {
+  0%   { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #F1F5F9 25%, #E8EDF3 50%, #F1F5F9 75%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+/* ── Ticker tape scroll ─────────────────────────────── */
+@keyframes ticker-scroll {
+  0%   { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+.ticker-scroll {
+  animation: ticker-scroll 30s linear infinite;
+  display: flex;
+  width: max-content;
+}
+.ticker-scroll:hover {
+  animation-play-state: paused;
+}

@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build outputs & desktop installers (uploaded to GitHub Releases, not Git tree)
+dist/
+release/
+*.dmg
+*.exe
+*.zip
+*.blockmap
+*.7z
+
+# Capacitor generated native web bundles & Pods
+ios/App/App/public/
+ios/App/Pods/
+ios/DerivedData/
+android/app/src/main/assets/public/
+android/.gradle/
+android/build/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+.env
+.env.local
+.env.*.local
+.universe-cache.json
+*.tsbuildinfo

@@ -1,0 +1,92 @@
+{
+  "appId": "com.mrkajorn.kairopro",
+  "productName": "KairoPro",
+  "copyright": "Copyright © 2026 Mr.KAJORN",
+  "directories": {
+    "buildResources": "build",
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "extraMetadata": {
+    "main": "electron/main.cjs"
+  },
+  "mac": {
+    "icon": "build/icon.icns",
+    "category": "public.app-category.finance",
+    "hardenedRuntime": false,
+    "gatekeeperAssess": false,
+    "identity": null,
+    "target": [
+      {
+        "target": "dmg",
+        "arch": ["arm64", "x64"]
+      },
+      {
+        "target": "zip",
+        "arch": ["arm64", "x64"]
+      }
+    ]
+  },
+  "dmg": {
+    "title": "KairoPro Installer",
+    "icon": "build/icon.icns",
+    "background": "build/dmg-background.png",
+    "iconSize": 100,
+    "window": {
+      "width": 660,
+      "height": 400
+    },
+    "contents": [
+      {
+        "x": 180,
+        "y": 204,
+        "type": "file"
+      },
+      {
+        "x": 480,
+        "y": 204,
+        "type": "link",
+        "path": "/Applications"
+      }
+    ]
+  },
+  "win": {
+    "icon": "build/icon.ico",
+    "signAndEditExecutable": false,
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "KairoPro",
+    "runAfterFinish": true,
+    "installerIcon": "build/icon.ico",
+    "uninstallerIcon": "build/icon.ico",
+    "installerHeaderIcon": "build/icon.ico",
+    "installerSidebar": "build/installerSidebar.bmp",
+    "uninstallerSidebar": "build/installerSidebar.bmp",
+    "installerHeader": "build/installerHeader.bmp",
+    "license": "build/LICENSE.txt",
+    "deleteAppDataOnUninstall": false,
+    "artifactName": "KairoPro-Setup-${version}-Windows-x64.${ext}"
+  },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "mrkajorn",
+      "repo": "kairopro-releases"
+    }
+  ]
+}

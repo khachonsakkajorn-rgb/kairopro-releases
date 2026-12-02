@@ -1,0 +1,72 @@
+export const APP_NAME = 'KairoPro';
+export const APP_VERSION = '1.0.0';
+export const APP_COPYRIGHT = '© Mr.KAJORN';
+export const DEFAULT_GITHUB_REPO = 'mrkajorn/kairopro-releases';
+export const DEFAULT_RELEASE_FEED_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download`;
+
+export interface ReleaseManifest {
+  appName?: string;
+  version: string;
+  releasedAt?: string;
+  copyright?: string;
+  downloadUrl?: string;
+  notesThai?: string[];
+}
+
+export interface DesktopUpdateStatus {
+  state:
+    | 'idle'
+    | 'checking'
+    | 'available'
+    | 'not-available'
+    | 'downloading'
+    | 'downloaded'
+    | 'error';
+  version?: string;
+  percent?: number;
+  bytesPerSecond?: number;
+  transferred?: number;
+  total?: number;
+  releaseNotes?: string[];
+  message?: string;
+}
+
+export interface KairoDesktopBridge {
+  isDesktop: boolean;
+  platform: string;
+  getVersion: () => Promise<{
+    version: string;
+    platform: string;
+    isPackaged: boolean;
+    feedUrl?: string;
+  }>;
+  checkForUpdates: (customFeedUrl?: string) => Promise<{ ok: boolean; message?: string }>;
+  downloadUpdate: () => Promise<{ ok: boolean; message?: string }>;
+  installUpdate: () => Promise<void>;
+  setFeedUrl: (url: string) => Promise<{ ok: boolean; message?: string }>;
+  openExternal: (url: string) => Promise<void>;
+  onUpdateStatus: (cb: (status: DesktopUpdateStatus) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    kairoDesktop?: KairoDesktopBridge;
+  }
+}
+
+/**
+ * Compare two semver strings (e.g. "1.2.0" vs "1.1.9").
+ * Returns 1 if a > b, -1 if a < b, 0 if equal.
+ */
+export function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
