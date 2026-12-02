@@ -2,16 +2,17 @@ import type { RawCandle } from '../types';
 
 /**
  * Sanitizes OHLCV candles across all timeframes (1D, 5D, 1M..MAX)
- * to prevent Yahoo/CNBC data glitches from distorting candlesticks:
+ * to ensure 100% mathematically valid candlesticks:
  * - Removes invalid/non-positive bars
  * - Deduplicates timestamps & sorts chronologically
  * - Enforces strict OHLC math: high >= max(open, close), low <= min(open, close)
- * - Clamps impossible single-bar wick glitches (>35% intra-bar spike on non-MAX TFs)
+ * - Clamps only impossible bad-tick spikes without chopping real long-term wicks
  */
 export function sanitizeCandles(
   raw: RawCandle[],
   dec = 4,
-  isIntraday = false
+  isIntraday = false,
+  isLongTerm = false
 ): RawCandle[] {
   if (!Array.isArray(raw) || raw.length === 0) return [];
   const byTime = new Map<number, RawCandle>();
@@ -27,9 +28,9 @@ export function sanitizeCandles(
     let high = Number.isFinite(c.high) && c.high > 0 ? Math.max(c.high, bodyMax) : bodyMax;
     let low = Number.isFinite(c.low) && c.low > 0 ? Math.min(c.low, bodyMin) : bodyMin;
 
-    // Guard against Yahoo single-bar bad-tick wicks (e.g., 10x spike or 0.01 drop)
-    const maxWickFactor = isIntraday ? 1.15 : 1.38;
-    const minWickFactor = isIntraday ? 0.85 : 0.62;
+    // Only clamp impossible data-corruption ticks (never chop real monthly/volatile wicks!)
+    const maxWickFactor = isLongTerm ? 3.5 : isIntraday ? 1.25 : 1.75;
+    const minWickFactor = isLongTerm ? 0.25 : isIntraday ? 0.78 : 0.45;
     if (high > bodyMax * maxWickFactor) high = bodyMax;
     if (low < bodyMin * minWickFactor) low = bodyMin;
 
@@ -37,8 +38,8 @@ export function sanitizeCandles(
       time: t,
       dateStr: c.dateStr || '',
       open: Number(open.toFixed(dec)),
-      high: Number(high.toFixed(dec)),
-      low: Number(low.toFixed(dec)),
+      high: Number(Math.max(high, open, close).toFixed(dec)),
+      low: Number(Math.min(low, open, close).toFixed(dec)),
       close: Number(close.toFixed(dec)),
       volume: Number.isFinite(c.volume) && c.volume > 0 ? Math.round(c.volume) : 0,
     };
@@ -47,13 +48,13 @@ export function sanitizeCandles(
 
   const sorted = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
 
-  // Fill any flat open on bar[i] where open === close && high === low using previous close
+  // Fill completely flat missing-open bar using previous close only if modest continuous move
   for (let i = 1; i < sorted.length; i++) {
     const cur = sorted[i];
     const prev = sorted[i - 1];
     if (cur.open === cur.close && cur.high === cur.low && prev.close > 0) {
       const diffPct = Math.abs(cur.close - prev.close) / prev.close;
-      if (diffPct > 0.0001 && diffPct < 0.25) {
+      if (diffPct > 0.00005 && diffPct < 0.08) {
         cur.open = prev.close;
         cur.high = Number(Math.max(cur.open, cur.close, cur.high).toFixed(dec));
         cur.low = Number(Math.min(cur.open, cur.close, cur.low).toFixed(dec));
@@ -79,7 +80,6 @@ export function mergeLiveTickIntoCandles(
   if (candles.length === 0 || !Number.isFinite(livePrice) || livePrice <= 0) return candles;
   const last = candles[candles.length - 1];
   const jumpPct = last.close > 0 ? Math.abs(livePrice - last.close) / last.close : 0;
-  // Skip blind overwrite if Futures/Spot spread is > 2.5% to prevent fake giant spike candle
   if (jumpPct > 0.025) return candles;
 
   const px = Number(livePrice.toFixed(dec));

@@ -569,10 +569,11 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       timeframe === 'YTD' ||
       timeframe === '1Y';
     const isIntraday = timeframe === '1D' || timeframe === '5D';
+    const isLongTerm = timeframe === '3Y' || timeframe === '5Y' || timeframe === '10Y' || timeframe === 'MAX';
     const base = isDailyWindow ? dailyCandles : tfCandlesMap[timeframe] || dailyCandles;
     if (!base || base.length === 0) return [];
     const dec = getAssetPriceDecimals(asset);
-    const cleaned = sanitizeCandles(base, dec, isIntraday);
+    const cleaned = sanitizeCandles(base, dec, isIntraday, isLongTerm);
     if (cleaned.length === 0) return [];
     return mergeLiveTickIntoCandles(
       [...cleaned],

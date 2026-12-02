@@ -2117,7 +2117,8 @@ async function fetchAssetCandlesForTimeframe(
           volume: Number(vols[i]) || 0,
         });
       }
-      const candles = sanitizeCandles(rawCandles, dec, spec.intraday);
+      const isLongTf = tf === '3Y' || tf === '5Y' || tf === '10Y' || tf === 'MAX';
+      const candles = sanitizeCandles(rawCandles, dec, spec.intraday, isLongTf);
       if (candles.length >= 2) {
         mergeLiveTickIntoCandles(
           candles,
@@ -2178,38 +2179,38 @@ async function fetchAssetDailyCandles(item: UniverseAssetItem): Promise<RawCandl
         const highs: (number | null)[] = q.high || [];
         const lows: (number | null)[] = q.low || [];
         const closes: (number | null)[] = q.close || [];
-        const candles: RawCandle[] = [];
+        const rawDaily: RawCandle[] = [];
         for (let i = 0; i < tsArr.length; i++) {
           const c = closes[i];
           if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
           const o = typeof opens[i] === 'number' && opens[i]! > 0 ? opens[i]! : c;
-          const h = typeof highs[i] === 'number' && highs[i]! > 0 ? highs[i]! : Math.max(o, c);
-          const l = typeof lows[i] === 'number' && lows[i]! > 0 ? lows[i]! : Math.min(o, c);
+          const h = typeof highs[i] === 'number' && highs[i]! > 0 ? Math.max(highs[i]!, o, c) : Math.max(o, c);
+          const l = typeof lows[i] === 'number' && lows[i]! > 0 ? Math.min(lows[i]!, o, c) : Math.min(o, c);
           const d = new Date(tsArr[i] * 1000);
-          candles.push({
+          rawDaily.push({
             time: tsArr[i],
             dateStr: d.toISOString().slice(0, 10),
-            open: Number(o.toFixed(dec)),
-            high: Number(h.toFixed(dec)),
-            low: Number(l.toFixed(dec)),
-            close: Number(c.toFixed(dec)),
-            volume: 0,
+            open: o,
+            high: h,
+            low: l,
+            close: c,
+            volume: Number((q.volume || [])[i]) || 0,
           });
         }
+        const candles = sanitizeCandles(rawDaily, dec, false, false);
         if (candles.length > 0) {
           const todayStr = new Date().toISOString().slice(0, 10);
           const liveP = Number(item.price.toFixed(dec));
           if (candles[candles.length - 1].dateStr === todayStr) {
-            candles[candles.length - 1].close = liveP;
-            candles[candles.length - 1].high = Math.max(candles[candles.length - 1].high, liveP);
-            candles[candles.length - 1].low = Math.min(candles[candles.length - 1].low, liveP);
-          } else {
+            mergeLiveTickIntoCandles(candles, liveP, dec, item.openPrice, item.dayHigh, item.dayLow);
+          } else if (liveP > 0 && Math.abs(liveP - candles[candles.length - 1].close) / candles[candles.length - 1].close < 0.08) {
+            const prevC = candles[candles.length - 1].close;
             candles.push({
               time: Math.floor(Date.now() / 1000),
               dateStr: todayStr,
-              open: candles[candles.length - 1].close,
-              high: Math.max(candles[candles.length - 1].close, liveP),
-              low: Math.min(candles[candles.length - 1].close, liveP),
+              open: prevC,
+              high: Number(Math.max(prevC, liveP).toFixed(dec)),
+              low: Number(Math.min(prevC, liveP).toFixed(dec)),
               close: liveP,
               volume: 0,
             });

@@ -51,10 +51,12 @@ const TIMEFRAMES: { id: Timeframe; label: string }[] = [
  */
 function aggregateOHLCV(bars: RawCandle[], maxBars: number): RawCandle[] {
   if (bars.length <= maxBars || maxBars < 10) return bars;
-  const bucketSize = Math.ceil(bars.length / maxBars);
   const out: RawCandle[] = [];
-  for (let i = 0; i < bars.length; i += bucketSize) {
-    const chunk = bars.slice(i, i + bucketSize);
+  for (let i = 0; i < maxBars; i++) {
+    const startIdx = Math.floor((i * bars.length) / maxBars);
+    const endIdx = Math.max(startIdx + 1, Math.floor(((i + 1) * bars.length) / maxBars));
+    const chunk = bars.slice(startIdx, endIdx);
+    if (chunk.length === 0) continue;
     const first = chunk[0];
     const last = chunk[chunk.length - 1];
     let hi = -Infinity;
@@ -68,12 +70,13 @@ function aggregateOHLCV(bars: RawCandle[], maxBars: number): RawCandle[] {
       if (l < lo) lo = l;
       vol += Math.max(0, b.volume || 0);
     }
+    const openVal = first.open > 0 ? first.open : first.close;
     out.push({
       time: last.time,
       dateStr: last.dateStr,
-      open: first.open > 0 ? first.open : first.close,
-      high: hi,
-      low: lo,
+      open: openVal,
+      high: Math.max(hi, openVal, last.close),
+      low: Math.min(lo, openVal, last.close),
       close: last.close,
       volume: Math.round(vol),
     });
@@ -313,8 +316,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         : 0;
     const usableW = Math.max(80, boxWidth - padLeft - padRight - planZoneW);
 
-    // Aggregate candles into true composite OHLCV when > maxVisible so candlesticks NEVER overlap on ANY timeframe!
-    const maxVisibleCandles = Math.max(38, Math.floor(usableW / 6.2));
+    // Aggregate candles smoothly only when slots would become < 5.5px wide (zero overlap, consistent spacing!)
+    const maxVisibleCandles = Math.max(44, Math.floor(usableW / 5.5));
     const displayBars =
       chartType === 'CANDLE' && sliced.length > maxVisibleCandles
         ? aggregateOHLCV(sliced, maxVisibleCandles)
@@ -382,8 +385,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     const usableH = Math.max(80, chartH - padTop - padBottom);
     const toY = (val: number) => padTop + usableH - ((val - min) / range) * usableH;
 
-    const stepX = usableW / Math.max(1, displayBars.length);
-    const candleW = Math.max(2.6, Math.min(11, stepX * 0.66));
+    const slotW = usableW / Math.max(1, displayBars.length);
+    const candleW = Math.max(3, Math.min(22, slotW * 0.72));
     const volAreaBottom = chartH - 8;
     const volMaxH = 34;
 
@@ -392,10 +395,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       const highPx = c.high > 0 ? Math.max(c.high, openPx, c.close) : Math.max(openPx, c.close);
       const lowPx = c.low > 0 ? Math.min(c.low, openPx, c.close) : Math.min(openPx, c.close);
       const isUpBar = c.close >= openPx;
-      const x =
-        displayBars.length === 1
-          ? padLeft + usableW / 2
-          : padLeft + (i / (displayBars.length - 1)) * usableW;
+      const x = padLeft + (i + 0.5) * slotW;
       const vol = Math.max(0, c.volume || 0);
       const volH = hasVolume ? Math.max(2, (vol / maxVol) * volMaxH) : 0;
 
@@ -467,6 +467,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
 
     return {
       coords,
+      slotW,
       candleW,
       planZoneW: showPlanInRange ? planZoneW : 0,
       usableW,
@@ -542,9 +543,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const handlePointer = (clientX: number) => {
     if (!wrapRef.current) return;
     const rect = wrapRef.current.getBoundingClientRect();
-    const activeW = Math.max(1, chartData.usableW);
-    const relX = Math.max(0, Math.min(1, (clientX - rect.left - padLeft) / activeW));
-    const idx = Math.round(relX * (chartData.coords.length - 1));
+    const rawIdx = Math.floor((clientX - rect.left - padLeft) / Math.max(1, chartData.slotW));
+    const idx = Math.max(0, Math.min(chartData.coords.length - 1, rawIdx));
     setHoverIdx(idx);
     if (onHoverPrice && chartData.coords[idx]) {
       onHoverPrice(chartData.coords[idx].price, chartData.coords[idx].dateStr);
@@ -1101,25 +1101,29 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             />
           )}
 
-          {/* Bottom Volume Histogram Bars */}
+          {/* Bottom Volume Histogram Bars (Pixel-snapped dead center with candle) */}
           {showVolume && chartData.hasVolume && (
             <g>
-              {chartData.coords.map((pt, i) => (
-                <rect
-                  key={`vol-${i}`}
-                  x={pt.x - chartData.candleW / 2}
-                  y={pt.volY}
-                  width={Math.max(1.8, chartData.candleW)}
-                  height={pt.volH}
-                  rx="1"
-                  fill={pt.isUpBar ? '#00C853' : '#EB3B5A'}
-                  fillOpacity={hoverIdx === i ? '0.68' : '0.28'}
-                />
-              ))}
+              {chartData.coords.map((pt, i) => {
+                const cx = Math.round(pt.x) + 0.5;
+                const halfW = Math.max(1, Math.floor(chartData.candleW / 2));
+                return (
+                  <rect
+                    key={`vol-${i}`}
+                    x={cx - halfW}
+                    y={pt.volY}
+                    width={halfW * 2}
+                    height={pt.volH}
+                    rx="1"
+                    fill={pt.isUpBar ? '#00C853' : '#EB3B5A'}
+                    fillOpacity={hoverIdx === i ? '0.68' : '0.28'}
+                  />
+                );
+              })}
             </g>
           )}
 
-          {/* Line/Area Mode OR Crisp Aggregated Candlestick OHLC Mode */}
+          {/* Line/Area Mode OR Crisp Pixel-Aligned Candlestick OHLC Mode */}
           {chartType === 'LINE' ? (
             <>
               <polygon points={chartData.areaStr} fill={`url(#${gradId})`} />
@@ -1135,27 +1139,33 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
           ) : (
             <g>
               {chartData.coords.map((pt, i) => {
-                const bodyTop = Math.min(pt.openY, pt.y);
-                const bodyH = Math.max(1.8, Math.abs(pt.y - pt.openY));
+                const cx = Math.round(pt.x) + 0.5;
+                const halfW = Math.max(1, Math.floor(chartData.candleW / 2));
+                const rawH = Math.abs(pt.y - pt.openY);
+                const isDoji = rawH < 1.5;
+                const bodyTop = isDoji ? pt.y - 0.75 : Math.min(pt.openY, pt.y);
+                const bodyH = isDoji ? 1.5 : rawH;
+                const wickTop = Math.min(pt.highY, bodyTop);
+                const wickBot = Math.max(pt.lowY, bodyTop + bodyH);
                 const cColor = pt.isUpBar ? '#00C853' : '#EB3B5A';
                 return (
-                  <g key={`c-${i}`}>
+                  <g key={`c-${i}`} opacity={hoverIdx !== null && hoverIdx !== i ? 0.78 : 1}>
                     <line
-                      x1={pt.x}
-                      y1={pt.highY}
-                      x2={pt.x}
-                      y2={pt.lowY}
+                      x1={cx}
+                      y1={wickTop}
+                      x2={cx}
+                      y2={wickBot}
                       stroke={cColor}
-                      strokeWidth="1.3"
+                      strokeWidth="1.2"
+                      shapeRendering="crispEdges"
                     />
                     <rect
-                      x={pt.x - chartData.candleW / 2}
+                      x={cx - halfW}
                       y={bodyTop}
-                      width={chartData.candleW}
+                      width={halfW * 2}
                       height={bodyH}
-                      rx={chartData.candleW >= 4 ? 1.2 : 0.6}
+                      rx={halfW >= 3 ? 1 : 0}
                       fill={cColor}
-                      opacity={hoverIdx !== null && hoverIdx !== i ? 0.8 : 1}
                     />
                   </g>
                 );
