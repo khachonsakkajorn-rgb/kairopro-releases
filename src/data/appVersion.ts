@@ -1,5 +1,5 @@
 export const APP_NAME = 'KairoPro';
-export const APP_VERSION = '1.0.13';
+export const APP_VERSION = '1.0.14';
 export const APP_COPYRIGHT = '© Mr.KAJORN';
 export const DEFAULT_GITHUB_REPO = 'khachonsakkajorn-rgb/kairopro-releases';
 export const DEFAULT_RELEASE_FEED_URL = `https://raw.githubusercontent.com/${DEFAULT_GITHUB_REPO}/main/public/version.json`;
@@ -12,6 +12,10 @@ export interface ReleaseManifest {
   downloadUrl?: string;
   winAssetUrl?: string;
   macAssetUrl?: string;
+  androidAssetUrl?: string;
+  sha256Win?: string;
+  sha256Mac?: string;
+  sha256Android?: string;
   notesThai?: string[];
 }
 

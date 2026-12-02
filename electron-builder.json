@@ -19,7 +19,8 @@
     "category": "public.app-category.finance",
     "hardenedRuntime": false,
     "gatekeeperAssess": false,
-    "identity": null,
+    "entitlements": "build/entitlements.mac.plist",
+    "entitlementsInherit": "build/entitlements.mac.plist",
     "target": [
       {
         "target": "dmg",
@@ -53,6 +54,9 @@
   },
   "win": {
     "icon": "build/icon.ico",
+    "requestedExecutionLevel": "asInvoker",
+    "signAndEditExecutable": true,
+    "legalTrademarks": "KairoPro © Mr.KAJORN",
     "target": [
       {
         "target": "nsis",

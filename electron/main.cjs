@@ -4,6 +4,7 @@ const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const os = require('os');
+const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 
 const DEFAULT_MANIFEST_URL =
@@ -11,11 +12,74 @@ const DEFAULT_MANIFEST_URL =
 const DEFAULT_RELEASE_DOWNLOAD_BASE =
   'https://github.com/khachonsakkajorn-rgb/kairopro-releases/releases/download';
 
+const TRUSTED_UPDATE_HOST_SUFFIXES = ['github.com', 'githubusercontent.com'];
+
 let mainWindow = null;
 let staticServer = null;
+let appOrigin = null;
 let configuredFeedUrl = DEFAULT_MANIFEST_URL;
 let latestManifest = null;
 let downloadedInstallerPath = null;
+
+function isSafeExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedUpdateHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return TRUSTED_UPDATE_HOST_SUFFIXES.some((s) => host === s || host.endsWith('.' + s));
+}
+
+function assertSecureUpdateUrl(rawUrl, requireTrustedGitHubHost = true) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || ''));
+  } catch {
+    throw new Error('URL อัปเดตไม่ถูกต้อง');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('ปฏิเสธการเชื่อมต่ออัปเดตที่ไม่ใช่ HTTPS เพื่อความปลอดภัย');
+  }
+  if (requireTrustedGitHubHost && !isTrustedUpdateHost(parsed.hostname)) {
+    throw new Error(`ปฏิเสธโดเมนดาวน์โหลดที่ไม่ได้รับอนุญาต (${parsed.hostname})`);
+  }
+  return parsed.toString();
+}
+
+function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
+
+function verifyInstallerMagicBytes(filePath) {
+  const stat = fs.statSync(filePath);
+  if (stat.size < 5 * 1024 * 1024) {
+    throw new Error('ขนาดไฟล์ติดตั้งผิดปกติ (เล็กเกินไป) ยกเลิกการติดตั้งเพื่อความปลอดภัย');
+  }
+  if (process.platform === 'win32') {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const header = Buffer.alloc(2);
+      fs.readSync(fd, header, 0, 2, 0);
+      // Windows PE / NSIS executable must begin with 'MZ' (0x4D 0x5A)
+      if (header[0] !== 0x4d || header[1] !== 0x5a) {
+        throw new Error('ไฟล์ติดตั้ง Windows ไม่ถูกต้อง (ไม่ใช่ไฟล์ PE/EXE ที่สมบูรณ์)');
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -75,7 +139,7 @@ function loadSavedFeedUrl() {
   try {
     const raw = fs.readFileSync(getUpdaterConfigPath(), 'utf8');
     const parsed = JSON.parse(raw);
-    if (parsed?.feedUrl && /^https?:\/\//i.test(parsed.feedUrl)) {
+    if (parsed?.feedUrl && /^https:\/\//i.test(parsed.feedUrl)) {
       configuredFeedUrl = normalizeManifestUrl(parsed.feedUrl);
     }
   } catch {
@@ -88,7 +152,7 @@ function saveFeedUrl(url) {
     fs.writeFileSync(
       getUpdaterConfigPath(),
       JSON.stringify({ feedUrl: url, updatedAt: new Date().toISOString() }, null, 2),
-      'utf8'
+      { encoding: 'utf8', mode: 0o600 }
     );
   } catch {
     // ignore
@@ -146,11 +210,24 @@ function fetchJsonFollowRedirects(targetUrl, redirectsLeft = 5) {
   });
 }
 
-function downloadFileWithProgress(targetUrl, destPath, onProgress, redirectsLeft = 6) {
+function downloadFileWithProgress(
+  targetUrl,
+  destPath,
+  onProgress,
+  redirectsLeft = 6,
+  requireTrustedHost = true
+) {
   return new Promise((resolve, reject) => {
-    const client = targetUrl.startsWith('https://') ? https : http;
-    const req = client.get(
-      targetUrl,
+    let safeUrl;
+    try {
+      safeUrl = assertSecureUpdateUrl(targetUrl, requireTrustedHost);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
+    const req = https.get(
+      safeUrl,
       {
         headers: { 'User-Agent': 'KairoPro-Updater/1.0' },
         timeout: 60000,
@@ -158,8 +235,16 @@ function downloadFileWithProgress(targetUrl, destPath, onProgress, redirectsLeft
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
           res.resume();
-          const nextUrl = new URL(res.headers.location, targetUrl).toString();
-          resolve(downloadFileWithProgress(nextUrl, destPath, onProgress, redirectsLeft - 1));
+          const nextUrl = new URL(res.headers.location, safeUrl).toString();
+          resolve(
+            downloadFileWithProgress(
+              nextUrl,
+              destPath,
+              onProgress,
+              redirectsLeft - 1,
+              requireTrustedHost
+            )
+          );
           return;
         }
         if (res.statusCode !== 200) {
@@ -172,7 +257,7 @@ function downloadFileWithProgress(targetUrl, destPath, onProgress, redirectsLeft
         let transferred = 0;
         let lastTick = Date.now();
         let lastBytes = 0;
-        const out = fs.createWriteStream(destPath);
+        const out = fs.createWriteStream(destPath, { mode: 0o600 });
 
         res.on('data', (chunk) => {
           transferred += chunk.length;
@@ -223,7 +308,7 @@ function resolvePlatformAssetUrl(manifest) {
 
 async function performCheckForUpdates(customFeedUrl) {
   sendUpdateStatus({ state: 'checking', message: 'กำลังตรวจสอบเวอร์ชันล่าสุด...' });
-  const target = normalizeManifestUrl(customFeedUrl || configuredFeedUrl);
+  const target = assertSecureUpdateUrl(normalizeManifestUrl(customFeedUrl || configuredFeedUrl), false);
   const sep = target.includes('?') ? '&' : '?';
   const manifest = await fetchJsonFollowRedirects(`${target}${sep}t=${Date.now()}`);
   latestManifest = manifest;
@@ -253,8 +338,13 @@ async function performDownloadUpdate() {
   if (!latestManifest?.version) {
     await performCheckForUpdates();
   }
-  const ver = String(latestManifest?.version || app.getVersion()).replace(/^v/i, '');
+  const ver = String(latestManifest?.version || app.getVersion())
+    .replace(/^v/i, '')
+    .replace(/[^0-9A-Za-z._-]/g, '');
   const assetUrl = resolvePlatformAssetUrl(latestManifest);
+  const usingDefaultFeed = configuredFeedUrl === DEFAULT_MANIFEST_URL;
+  assertSecureUpdateUrl(assetUrl, usingDefaultFeed);
+
   const ext = process.platform === 'win32' ? 'Windows.exe' : 'macOS.dmg';
   const destPath = path.join(os.tmpdir(), `KairoPro-${ver}-${ext}`);
 
@@ -262,27 +352,60 @@ async function performDownloadUpdate() {
     state: 'downloading',
     version: ver,
     percent: 0,
-    message: `กำลังดาวน์โหลด KairoPro v${ver}...`,
+    message: `กำลังดาวน์โหลด KairoPro v${ver} ผ่านช่องทางเข้ารหัส HTTPS...`,
   });
 
-  await downloadFileWithProgress(assetUrl, destPath, (prog) => {
-    sendUpdateStatus({
-      state: 'downloading',
-      version: ver,
-      percent: prog.percent,
-      transferred: prog.transferred,
-      total: prog.total,
-      bytesPerSecond: prog.bytesPerSecond,
-      message: `กำลังดาวน์โหลดอัปเดต v${ver} (${prog.percent}%)`,
-    });
-  });
+  await downloadFileWithProgress(
+    assetUrl,
+    destPath,
+    (prog) => {
+      sendUpdateStatus({
+        state: 'downloading',
+        version: ver,
+        percent: prog.percent,
+        transferred: prog.transferred,
+        total: prog.total,
+        bytesPerSecond: prog.bytesPerSecond,
+        message: `กำลังดาวน์โหลดอัปเดต v${ver} (${prog.percent}%)`,
+      });
+    },
+    6,
+    usingDefaultFeed
+  );
+
+  // Security verification: validate executable structure and SHA-256 checksum (if provided)
+  try {
+    verifyInstallerMagicBytes(destPath);
+    const expectedSha =
+      process.platform === 'win32'
+        ? latestManifest?.sha256Win
+        : process.platform === 'darwin'
+          ? latestManifest?.sha256Mac
+          : null;
+    if (expectedSha && /^[a-f0-9]{64}$/i.test(String(expectedSha).trim())) {
+      const actualSha = await computeFileSha256(destPath);
+      if (actualSha.toLowerCase() !== String(expectedSha).trim().toLowerCase()) {
+        throw new Error(
+          'ตรวจพบความผิดปกติของไฟล์อัปเดต (รหัสตรวจสอบ SHA-256 ไม่ตรงกัน) ยกเลิกการติดตั้งเพื่อความปลอดภัย'
+        );
+      }
+    }
+  } catch (verifyErr) {
+    try {
+      fs.unlinkSync(destPath);
+    } catch {
+      // ignore
+    }
+    downloadedInstallerPath = null;
+    throw verifyErr;
+  }
 
   downloadedInstallerPath = destPath;
   sendUpdateStatus({
     state: 'downloaded',
     version: ver,
     percent: 100,
-    message: `ดาวน์โหลด KairoPro v${ver} เสร็จสิ้น พร้อมติดตั้งและรีสตาร์ต`,
+    message: `ดาวน์โหลดและตรวจสอบความถูกต้องของ KairoPro v${ver} เสร็จสิ้น พร้อมติดตั้งและรีสตาร์ต`,
   });
 }
 
@@ -323,19 +446,30 @@ function installMacDmgAndRelaunch(dmgPath) {
  * Tesseract WASM OCR, and SPA routing work identically to web without `file://` issues.
  */
 function startStaticDistServer(distDir) {
+  const resolvedDistDir = path.resolve(distDir);
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+
       const reqUrl = (req.url || '/').split('?')[0];
-      let relPath = decodeURIComponent(reqUrl);
+      let relPath = '/index.html';
+      try {
+        relPath = decodeURIComponent(reqUrl);
+      } catch {
+        relPath = '/index.html';
+      }
       if (relPath === '/' || relPath === '') relPath = '/index.html';
 
-      let filePath = path.join(distDir, relPath);
-      if (
-        !filePath.startsWith(distDir) ||
-        !fs.existsSync(filePath) ||
-        fs.statSync(filePath).isDirectory()
-      ) {
-        filePath = path.join(distDir, 'index.html');
+      // Strict path-traversal protection: guarantee resolved file stays inside distDir
+      let filePath = path.resolve(resolvedDistDir, '.' + relPath);
+      const insideDist =
+        filePath === resolvedDistDir || filePath.startsWith(resolvedDistDir + path.sep);
+      if (!insideDist || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(resolvedDistDir, 'index.html');
       }
 
       const ext = path.extname(filePath).toLowerCase();
@@ -343,7 +477,16 @@ function startStaticDistServer(distDir) {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         'Cache-Control':
           ext === '.html' || ext === '.json' ? 'no-cache' : 'public, max-age=31536000',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), midi=()',
       });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
       fs.createReadStream(filePath).pipe(res);
     });
 
@@ -351,6 +494,30 @@ function startStaticDistServer(distDir) {
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
       resolve({ server, url: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+/**
+ * Lock down Chromium permissions & block untrusted <webview> attachment.
+ * Only Desktop Notifications (for TP1 / SL price alerts) are permitted.
+ */
+function configureSessionSecurity() {
+  const allowedPermissions = new Set(['notifications']);
+
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(allowedPermissions.has(permission));
+  });
+
+  if (typeof session.defaultSession.setPermissionCheckHandler === 'function') {
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+      return allowedPermissions.has(permission);
+    });
+  }
+
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-attach-webview', (event) => {
+      event.preventDefault();
     });
   });
 }
@@ -376,7 +543,12 @@ function configureMarketCorsBypass() {
     'th.wikipedia.org',
     'assets.parqet.com',
     'api.binance.com',
+    'data-api.binance.vision',
     'forex-data-feed.swissquote.com',
+    'nfs.faireconomy.media',
+    'cdn-nfs.faireconomy.media',
+    'api.frankfurter.app',
+    'open.er-api.com',
     'github.com',
     'objects.githubusercontent.com',
     'raw.githubusercontent.com',
@@ -407,8 +579,8 @@ function configureMarketCorsBypass() {
         delete headers['Access-Control-Allow-Origin'];
         delete headers['access-control-allow-headers'];
         delete headers['Access-Control-Allow-Headers'];
-        headers['Access-Control-Allow-Origin'] = ['*'];
-        headers['Access-Control-Allow-Headers'] = ['*'];
+        headers['Access-Control-Allow-Origin'] = [appOrigin || '*'];
+        headers['Access-Control-Allow-Headers'] = ['Content-Type, Authorization, X-Requested-With'];
         headers['Access-Control-Allow-Methods'] = ['GET, POST, OPTIONS'];
         callback({ responseHeaders: headers });
         return;
@@ -504,7 +676,11 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      navigateOnDragDrop: false,
     },
   });
 
@@ -515,17 +691,36 @@ async function createWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (isSafeExternalUrl(url)) {
+      shell.openExternal(url);
+    }
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    try {
+      const parsed = new URL(targetUrl);
+      if (appOrigin && parsed.origin === appOrigin) {
+        return;
+      }
+      event.preventDefault();
+      if (isSafeExternalUrl(targetUrl)) {
+        shell.openExternal(targetUrl);
+      }
+    } catch {
+      event.preventDefault();
+    }
   });
 
   const devUrl = process.env.KAIRO_DEV_URL;
   if (devUrl) {
+    appOrigin = new URL(devUrl).origin;
     await mainWindow.loadURL(devUrl);
   } else {
     const distDir = path.join(__dirname, '..', 'dist');
     const started = await startStaticDistServer(distDir);
     staticServer = started.server;
+    appOrigin = new URL(started.url).origin;
     await mainWindow.loadURL(started.url);
   }
 }
@@ -538,15 +733,23 @@ ipcMain.handle('kairo:getVersion', () => ({
 }));
 
 ipcMain.handle('kairo:setFeedUrl', (_event, url) => {
-  configuredFeedUrl = normalizeManifestUrl(url);
+  const normalized = normalizeManifestUrl(url);
+  try {
+    assertSecureUpdateUrl(normalized, false);
+  } catch (err) {
+    return { ok: false, message: err?.message || 'ต้องใช้ลิงก์ HTTPS เท่านั้น' };
+  }
+  configuredFeedUrl = normalized;
   saveFeedUrl(configuredFeedUrl);
-  return { ok: true, message: 'บันทึกช่องทางอัปเดตเรียบร้อยแล้ว' };
+  return { ok: true, message: 'บันทึกช่องทางอัปเดต (HTTPS) เรียบร้อยแล้ว' };
 });
 
 ipcMain.handle('kairo:checkUpdate', async (_event, customFeedUrl) => {
   try {
     if (customFeedUrl) {
-      configuredFeedUrl = normalizeManifestUrl(customFeedUrl);
+      const normalized = normalizeManifestUrl(customFeedUrl);
+      assertSecureUpdateUrl(normalized, false);
+      configuredFeedUrl = normalized;
       saveFeedUrl(configuredFeedUrl);
     }
     await performCheckForUpdates(configuredFeedUrl);
@@ -571,8 +774,17 @@ ipcMain.handle('kairo:downloadUpdate', async () => {
 
 ipcMain.handle('kairo:installUpdate', () => {
   if (!downloadedInstallerPath || !fs.existsSync(downloadedInstallerPath)) return;
+  const resolved = path.resolve(downloadedInstallerPath);
+  const tmpDir = path.resolve(os.tmpdir());
+  const baseName = path.basename(resolved);
+  if (
+    !resolved.startsWith(tmpDir + path.sep) ||
+    !/^KairoPro-[0-9A-Za-z._-]+-(Windows\.exe|macOS\.dmg)$/.test(baseName)
+  ) {
+    return;
+  }
   if (process.platform === 'win32') {
-    const child = spawn(downloadedInstallerPath, [], {
+    const child = spawn(resolved, [], {
       detached: true,
       stdio: 'ignore',
     });
@@ -581,14 +793,14 @@ ipcMain.handle('kairo:installUpdate', () => {
     return;
   }
   if (process.platform === 'darwin') {
-    installMacDmgAndRelaunch(downloadedInstallerPath);
+    installMacDmgAndRelaunch(resolved);
   } else {
-    shell.openPath(downloadedInstallerPath);
+    shell.openPath(resolved);
   }
 });
 
 ipcMain.handle('kairo:openExternal', (_event, url) => {
-  if (url && /^https?:\/\//i.test(url)) {
+  if (isSafeExternalUrl(url)) {
     return shell.openExternal(url);
   }
 });
@@ -678,6 +890,7 @@ app.whenReady().then(async () => {
   app.setName('KairoPro');
   loadSavedFeedUrl();
   buildNativeMenu();
+  configureSessionSecurity();
   configureMarketCorsBypass();
   await createWindow();
 
