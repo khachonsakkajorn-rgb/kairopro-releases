@@ -46,7 +46,16 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
 
   const [feedUrl, setFeedUrl] = useState<string>(() => {
     try {
-      return localStorage.getItem(FEED_URL_STORAGE_KEY) || DEFAULT_RELEASE_FEED_URL;
+      const saved = localStorage.getItem(FEED_URL_STORAGE_KEY);
+      if (saved) {
+        const migrated = saved.replace(
+          /khachonsakkajorn-rgb\/kairopro-releases/gi,
+          'mrkajorn/kairopro-releases'
+        );
+        if (migrated !== saved) localStorage.setItem(FEED_URL_STORAGE_KEY, migrated);
+        return migrated;
+      }
+      return DEFAULT_RELEASE_FEED_URL;
     } catch {
       return DEFAULT_RELEASE_FEED_URL;
     }

@@ -11,8 +11,14 @@ const DEFAULT_MANIFEST_URL =
   'https://raw.githubusercontent.com/mrkajorn/kairopro-releases/main/public/version.json';
 const DEFAULT_RELEASE_DOWNLOAD_BASE =
   'https://github.com/mrkajorn/kairopro-releases/releases/download';
+const DEFAULT_GITHUB_API_RELEASES =
+  'https://api.github.com/repos/mrkajorn/kairopro-releases/releases';
 
-const TRUSTED_UPDATE_HOST_SUFFIXES = ['github.com', 'githubusercontent.com'];
+const TRUSTED_UPDATE_HOST_SUFFIXES = [
+  'github.com',
+  'githubusercontent.com',
+  'blob.core.windows.net',
+];
 
 let mainWindow = null;
 let tray = null;
@@ -21,6 +27,7 @@ let staticServer = null;
 let appOrigin = null;
 let configuredFeedUrl = DEFAULT_MANIFEST_URL;
 let latestManifest = null;
+let verifiedDownloadUrl = null;
 let downloadedInstallerPath = null;
 
 function isSafeExternalUrl(rawUrl) {
@@ -255,7 +262,11 @@ function downloadFileWithProgress(
         }
         if (res.statusCode !== 200) {
           res.resume();
-          reject(new Error(`Download failed (HTTP ${res.statusCode})`));
+          const errMsg =
+            res.statusCode === 404
+              ? 'ไฟล์ติดตั้งยังสร้างบนเซิร์ฟเวอร์ไม่เสร็จ กรุณารอสักครู่แล้วกดลองใหม่ (HTTP 404)'
+              : `ดาวน์โหลดอัปเดตไม่สำเร็จ (HTTP ${res.statusCode})`;
+          reject(new Error(errMsg));
           return;
         }
 
@@ -299,6 +310,75 @@ function downloadFileWithProgress(
   });
 }
 
+function headUrlExists(targetUrl, redirectsLeft = 6, requireTrustedHost = true) {
+  return new Promise((resolve) => {
+    let safeUrl;
+    try {
+      safeUrl = assertSecureUpdateUrl(targetUrl, requireTrustedHost);
+    } catch {
+      resolve(false);
+      return;
+    }
+
+    const req = https.request(
+      safeUrl,
+      {
+        method: 'HEAD',
+        headers: { 'User-Agent': 'KairoPro-Updater/1.0' },
+        timeout: 12000,
+      },
+      (res) => {
+        res.resume();
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+          const nextUrl = new URL(res.headers.location, safeUrl).toString();
+          resolve(headUrlExists(nextUrl, redirectsLeft - 1, requireTrustedHost));
+          return;
+        }
+        resolve(res.statusCode === 200 || res.statusCode === 206);
+      }
+    );
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.end();
+  });
+}
+
+async function findGitHubReleaseAssetForPlatform(versionOrLatest) {
+  const apiUrl =
+    versionOrLatest === 'latest'
+      ? `${DEFAULT_GITHUB_API_RELEASES}/latest`
+      : `${DEFAULT_GITHUB_API_RELEASES}/tags/v${String(versionOrLatest).replace(/^v/i, '')}`;
+  try {
+    const rel = await fetchJsonFollowRedirects(apiUrl);
+    const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+    const ext = process.platform === 'win32' ? '.exe' : process.platform === 'darwin' ? '.dmg' : '';
+    if (!ext) return null;
+    const match = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        a.name.toLowerCase().endsWith(ext) &&
+        typeof a?.browser_download_url === 'string' &&
+        (Number(a.size) || 0) >= 5 * 1024 * 1024
+    );
+    if (!match) return null;
+    return {
+      version: String(rel?.tag_name || '').replace(/^v/i, ''),
+      url: match.browser_download_url,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getPlatformFriendlyName() {
+  if (process.platform === 'darwin') return 'macOS (.dmg)';
+  if (process.platform === 'win32') return 'Windows (.exe)';
+  return 'Desktop';
+}
+
 function resolvePlatformAssetUrl(manifest) {
   const ver = String(manifest?.version || app.getVersion()).replace(/^v/i, '');
   if (process.platform === 'win32') {
@@ -312,23 +392,81 @@ function resolvePlatformAssetUrl(manifest) {
   return manifest?.downloadUrl || `${DEFAULT_RELEASE_DOWNLOAD_BASE}/v${ver}`;
 }
 
+async function verifyReadyPlatformInstaller(manifest, usingDefaultFeed) {
+  const expectedUrl = resolvePlatformAssetUrl(manifest);
+  const directOk = await headUrlExists(expectedUrl, 6, usingDefaultFeed);
+  if (directOk) {
+    return {
+      ready: true,
+      version: String(manifest?.version || '').replace(/^v/i, ''),
+      url: expectedUrl,
+    };
+  }
+  if (usingDefaultFeed) {
+    const tagAsset = await findGitHubReleaseAssetForPlatform(manifest?.version || 'latest');
+    if (tagAsset?.url) {
+      return {
+        ready: true,
+        version: tagAsset.version || String(manifest?.version || '').replace(/^v/i, ''),
+        url: tagAsset.url,
+      };
+    }
+  }
+  return { ready: false, version: String(manifest?.version || '').replace(/^v/i, ''), url: null };
+}
+
 async function performCheckForUpdates(customFeedUrl) {
   sendUpdateStatus({ state: 'checking', message: 'กำลังตรวจสอบเวอร์ชันล่าสุด...' });
   const target = assertSecureUpdateUrl(normalizeManifestUrl(customFeedUrl || configuredFeedUrl), false);
   const sep = target.includes('?') ? '&' : '?';
   const manifest = await fetchJsonFollowRedirects(`${target}${sep}t=${Date.now()}`);
   latestManifest = manifest;
+  verifiedDownloadUrl = null;
 
   const remoteVer = String(manifest?.version || '').replace(/^v/i, '');
   const currentVer = app.getVersion();
   const notes = Array.isArray(manifest?.notesThai) ? manifest.notesThai : [];
+  const usingDefaultFeed = configuredFeedUrl === DEFAULT_MANIFEST_URL;
 
   if (remoteVer && compareSemver(remoteVer, currentVer) > 0) {
+    // Verify the installer binary for THIS OS is actually uploaded & downloadable (never trigger HTTP 404!)
+    const check = await verifyReadyPlatformInstaller(manifest, usingDefaultFeed);
+    if (check.ready && check.url) {
+      verifiedDownloadUrl = check.url;
+      sendUpdateStatus({
+        state: 'available',
+        version: check.version || remoteVer,
+        releaseNotes: notes,
+        message: `พบ KairoPro เวอร์ชันใหม่ v${check.version || remoteVer} พร้อมอัปเดตแล้ว`,
+      });
+      return;
+    }
+
+    // Fallback: check if the latest published GitHub Release already has a newer ready binary for this OS
+    if (usingDefaultFeed) {
+      const latestPublished = await findGitHubReleaseAssetForPlatform('latest');
+      if (
+        latestPublished?.url &&
+        latestPublished.version &&
+        compareSemver(latestPublished.version, currentVer) > 0
+      ) {
+        verifiedDownloadUrl = latestPublished.url;
+        latestManifest = { ...manifest, version: latestPublished.version };
+        sendUpdateStatus({
+          state: 'available',
+          version: latestPublished.version,
+          releaseNotes: notes,
+          message: `พบ KairoPro เวอร์ชันใหม่ v${latestPublished.version} พร้อมอัปเดตแล้ว`,
+        });
+        return;
+      }
+    }
+
     sendUpdateStatus({
-      state: 'available',
-      version: remoteVer,
+      state: 'not-available',
+      version: currentVer,
       releaseNotes: notes,
-      message: `พบ KairoPro เวอร์ชันใหม่ v${remoteVer} พร้อมอัปเดตแล้ว`,
+      message: `พบเวอร์ชัน v${remoteVer} แล้ว แต่ไฟล์ติดตั้ง ${getPlatformFriendlyName()} กำลังบิลด์บนเซิร์ฟเวอร์ (รอสักครู่แล้วกดตรวจสอบใหม่)`,
     });
   } else {
     sendUpdateStatus({
@@ -347,8 +485,25 @@ async function performDownloadUpdate() {
   const ver = String(latestManifest?.version || app.getVersion())
     .replace(/^v/i, '')
     .replace(/[^0-9A-Za-z._-]/g, '');
-  const assetUrl = resolvePlatformAssetUrl(latestManifest);
   const usingDefaultFeed = configuredFeedUrl === DEFAULT_MANIFEST_URL;
+
+  let assetUrl = verifiedDownloadUrl || resolvePlatformAssetUrl(latestManifest);
+  const existsNow = await headUrlExists(assetUrl, 6, usingDefaultFeed);
+  if (!existsNow && usingDefaultFeed) {
+    const fallbackAsset = await findGitHubReleaseAssetForPlatform(ver);
+    if (fallbackAsset?.url) {
+      assetUrl = fallbackAsset.url;
+    } else {
+      throw new Error(
+        `ไฟล์ติดตั้ง ${getPlatformFriendlyName()} สำหรับ v${ver} ยังสร้างบนเซิร์ฟเวอร์ไม่เสร็จ กรุณารอสักครู่แล้วลองใหม่`
+      );
+    }
+  } else if (!existsNow) {
+    throw new Error(
+      `ยังไม่พบไฟล์ติดตั้ง ${getPlatformFriendlyName()} สำหรับ v${ver} บนเซิร์ฟเวอร์อัปเดต`
+    );
+  }
+
   assertSecureUpdateUrl(assetUrl, usingDefaultFeed);
 
   const ext = process.platform === 'win32' ? 'Windows.exe' : 'macOS.dmg';
@@ -440,6 +595,7 @@ function installMacDmgAndRelaunch(dmgPath) {
         shell.openPath(dmgPath);
         return;
       }
+      isQuitting = true;
       const relaunchExec = path.join(targetApp, 'Contents', 'MacOS', 'KairoPro');
       app.relaunch({ execPath: relaunchExec });
       app.exit(0);
@@ -800,6 +956,7 @@ ipcMain.handle('kairo:installUpdate', () => {
     return;
   }
   if (process.platform === 'win32') {
+    isQuitting = true;
     const child = spawn(resolved, [], {
       detached: true,
       stdio: 'ignore',

@@ -1,15 +1,14 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.21",
-  "releasedAt": "2026-12-02T16:32:00.000Z",
+  "version": "1.0.22",
+  "releasedAt": "2026-12-02T16:40:00.000Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.21",
-  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.21/KairoPro-1.0.21-Windows.exe",
-  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.21/KairoPro-1.0.21-macOS.dmg",
-  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.21/KairoPro-1.0.21-Android.apk",
+  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.22",
+  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.22/KairoPro-1.0.22-Windows.exe",
+  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.22/KairoPro-1.0.22-macOS.dmg",
+  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.22/KairoPro-1.0.22-Android.apk",
   "notesThai": [
-    "ใหม่! สรุปตลาดวันนี้ใน 30 วินาที พร้อมมิเตอร์อารมณ์ตลาดโลก 0–100 จากข้อมูลจริง และปุ่ม 'คัดให้ฉันเลย' 1 คลิก (น่าสะสมตอนนี้ / สายปันผลเด่น / กำลังวิ่งแรง / หลบภัยทอง & แร่ / ใกล้ขึ้น XD)",
-    "ใหม่! ศูนย์ตั้งค่าแอป (ปรับขนาดตัวอักษร ปกติ/ใหญ่/ใหญ่มาก, ซ่อนยอดเงิน Privacy Mode, โหมดประหยัดแบต, เปิด-ปิดเสียงเตือน) + ย้ายข้อมูลพอร์ตและรายการโปรดข้ามเครื่องด้วย QR / รหัสซิงก์แบบไม่ใช้เซิร์ฟเวอร์",
-    "ใหม่! แถบค้นหาและสั่งงานด่วน (⌘K / Ctrl+K) + รายการสินทรัพย์ที่ดูล่าสุด, ปุ่มแชร์การ์ดสรุปพร้อมกราฟและแผน AI เป็นรูปภาพ PNG ใน 1 คลิก และแถบราคาสดบน Menu Bar / System Tray ที่เฝ้าแจ้งเตือนราคาแม้พับหน้าจอ (เฉพาะ Desktop)"
+    "แก้ปัญหาอัปเดตในแอปขึ้น Download failed (HTTP 404) ถาวร: ระบบอัปเดตจะตรวจสอบความพร้อมของไฟล์ .dmg / .exe จริงบน GitHub Releases ก่อนแจ้งอัปเดตทุกครั้ง พร้อมดึงลิงก์สำรองจาก GitHub Release API อัตโนมัติ และอัปเกรดเครื่องบิลด์ macOS เป็น macos-15 เพื่อลดเวลารอคิว",
+    "รวมครบ 7 ฟีเจอร์ใหม่จาก v1.0.21: สรุปตลาดวันนี้ใน 30 วินาที + มิเตอร์อารมณ์ตลาด, ปุ่มคัดสินทรัพย์ 1 คลิก, ศูนย์ตั้งค่าแอป (ปรับขนาดตัวอักษร/ซ่อนยอดเงิน/ประหยัดแบต), ย้ายพอร์ตข้ามเครื่องด้วย QR, ค้นหาด่วน ⌘K + ดูล่าสุด, แชร์การ์ด PNG และแถบราคาสดบน Menu Bar / System Tray"
   ]
 }
