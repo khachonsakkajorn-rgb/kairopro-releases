@@ -128,16 +128,30 @@ html.dark body :where([class~="hover:bg-white"]:hover, [class~="hover:bg-[#FCFDF
 html.dark body :where(
   [class*="bg-[#FAFBFD]"],
   [class*="bg-[#F4F6FA]"],
-  [class*="bg-[#F3F5F8]"],
+  [class*="bg-[#F3F5F8]"]
+):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #1A1A1C;
+}
+
+html.dark body :where(
   [class*="bg-[#F1F5F9]"],
   [class*="bg-[#F1F4F9]"],
-  [class*="bg-[#EEF2F7]"],
+  [class*="bg-[#EEF2F7]"]
+):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #242428;
+}
+
+html.dark body :where(
   [class*="bg-[#E8EDF3]"],
   [class*="bg-[#EAEFF5]"],
   [class*="bg-[#E5EAF0]"],
   [class*="bg-[#E2E8F0]"]
 ):not(.kairo-news-card):not(.kairo-news-card *) {
-  background-color: #1D1D1F;
+  background-color: #2E2E32;
+}
+
+html.dark body :where([class*="bg-[#CBD5E1]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #52525B;
 }
 
 html.dark body :where(
@@ -150,15 +164,21 @@ html.dark body :where(
   background-color: #272729;
 }
 
-/* Semantic Status Surfaces (Dark Mode) */
+/* Semantic Status Surfaces & Track Fills (Dark Mode) */
 html.dark body :where([class*="bg-[#E8FBF0]"], [class*="bg-[#EEFCF3]"], [class*="bg-[#F3FCF7]"]):not(.kairo-news-card):not(.kairo-news-card *) {
   background-color: rgba(16, 185, 129, 0.14);
+}
+html.dark body :where([class*="bg-[#BBF7D0]"], [class*="bg-[#A7F3D0]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: rgba(16, 185, 129, 0.42);
 }
 html.dark body :where([class*="bg-[#FFF9EB]"], [class*="bg-[#FEF3C7]"], [class*="bg-[#FFFDF5]"], [class*="bg-[#FFFBF2]"]):not(.kairo-news-card):not(.kairo-news-card *) {
   background-color: rgba(245, 158, 11, 0.14);
 }
 html.dark body :where([class*="bg-[#FFF0F2]"], [class*="bg-[#FFF1F3]"], [class*="bg-[#FFE4E8]"], [class*="bg-[#FFF1F2]"], [class*="bg-[#FFF6F7]"], [class*="bg-[#FFF5F5]"]):not(.kairo-news-card):not(.kairo-news-card *) {
   background-color: rgba(244, 63, 94, 0.15);
+}
+html.dark body :where([class*="bg-[#FECDD3]"], [class*="bg-[#FDA4AF]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: rgba(244, 63, 94, 0.46);
 }
 html.dark body :where([class*="bg-[#EFF6FF]"], [class*="bg-[#EEF2FF]"], [class*="bg-[#E0F2FE]"]):not(.kairo-news-card):not(.kairo-news-card *) {
   background-color: rgba(56, 189, 248, 0.13);
@@ -213,9 +233,25 @@ html.dark body :where(button.bg-\[\#111111\], a.bg-\[\#111111\], button[class*="
   background-color: #262629;
   border-color: rgba(93, 245, 145, 0.45);
 }
+html.dark body :where([class*="bg-[#111111]/95"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #27272A !important;
+  border: 1px solid #3F3F46;
+}
 html.dark body :where(section.bg-\[\#111111\], header.bg-\[\#111111\], div.bg-\[\#111111\]):not(.kairo-news-card):not(.kairo-news-card *) {
   background-color: #111113;
   border: 1px solid #2A2A2E;
+}
+
+/* Dark Mode indicator marker dots & live anchor pills on price tracks (pure White so they never vanish on dark bars!) */
+html.dark body span.rounded-full[class*="bg-[#111111]"]:not([class*="text-[#5DF591]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #FFFFFF !important;
+  border-color: #141414 !important;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.7) !important;
+}
+html.dark body div[class*="rounded-full"][class*="bg-[#111111]"][class*="tabular-nums"]:not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #F5F5F5 !important;
+  color: #111111 !important;
+  border-color: transparent !important;
 }
 
 /* Neutral Gray Typography (Dark Mode) */
@@ -232,7 +268,8 @@ html.dark body :where(
   [class*="text-[#4D5053]"],
   [class*="text-[#64748B]"],
   [class*="text-[#6B7280]"],
-  [class*="text-[#7A8087]"]
+  [class*="text-[#7A8087]"],
+  [class*="text-[#94A3B8]"]
 ):not(.kairo-news-card):not(.kairo-news-card *):not(.bg-\[\#5DF591\]):not(.bg-\[\#5DF591\] *) {
   color: #A3A3A3;
 }
