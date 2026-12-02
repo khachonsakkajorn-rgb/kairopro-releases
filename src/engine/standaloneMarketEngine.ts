@@ -1381,17 +1381,19 @@ async function fetchBinanceKlinesStandalone(
   dec: number,
   intraday: boolean,
   withDate: boolean,
-  isLongTerm: boolean
+  isLongTerm: boolean,
+  endTimeMs?: number
 ): Promise<RawCandle[]> {
   const base = symbol.replace(/USD$/i, '').toUpperCase();
   const bSym = `${base}USDT`;
+  const endParam = endTimeMs && endTimeMs > 0 ? `&endTime=${Math.floor(endTimeMs)}` : '';
   const endpoints = [
-    `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(bSym)}&interval=${interval}&limit=${limit}`,
-    `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(bSym)}&interval=${interval}&limit=${limit}`,
+    `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(bSym)}&interval=${interval}&limit=${limit}${endParam}`,
+    `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(bSym)}&interval=${interval}&limit=${limit}${endParam}`,
   ];
   for (const url of endpoints) {
     const bRes = await httpGetJson<any[]>(url, {}, 4500);
-    if (!bRes.ok || !Array.isArray(bRes.data) || bRes.data.length < 2) continue;
+    if (!bRes.ok || !Array.isArray(bRes.data) || bRes.data.length < 1) continue;
     const rawCandles: RawCandle[] = bRes.data.map((r) => {
       const tSec = Math.floor(Number(r[0]) / 1000);
       return {
@@ -1407,7 +1409,7 @@ async function fetchBinanceKlinesStandalone(
       };
     });
     const cleaned = sanitizeCandles(rawCandles, dec, intraday, isLongTerm, false);
-    if (cleaned.length >= 2) return cleaned;
+    if (cleaned.length >= 1) return cleaned;
   }
   return [];
 }
@@ -1420,12 +1422,14 @@ async function fetchYahooChartStandalone(
   intraday: boolean,
   withDate: boolean,
   isLongTerm: boolean,
-  isForex: boolean
+  isForex: boolean,
+  periodWindow?: { period1: number; period2: number }
 ): Promise<RawCandle[]> {
+  const query = periodWindow
+    ? `period1=${Math.max(0, Math.floor(periodWindow.period1))}&period2=${Math.max(1, Math.floor(periodWindow.period2))}&interval=${interval}`
+    : `range=${range}&interval=${interval}`;
   const yRes = await httpGetJson<any>(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-      ySym
-    )}?range=${range}&interval=${interval}`,
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?${query}`,
     {},
     6500
   );
@@ -1473,18 +1477,29 @@ async function fetchForexCrossYahooStandalone(
   dec: number,
   intraday: boolean,
   withDate: boolean,
-  isLongTerm: boolean
+  isLongTerm: boolean,
+  periodWindow?: { period1: number; period2: number }
 ): Promise<RawCandle[]> {
   const sym = symbol.toUpperCase();
   if (sym === 'USDCNH') {
-    return fetchYahooChartStandalone('CNY=X', range, interval, dec, intraday, withDate, isLongTerm, true);
+    return fetchYahooChartStandalone(
+      'CNY=X',
+      range,
+      interval,
+      dec,
+      intraday,
+      withDate,
+      isLongTerm,
+      true,
+      periodWindow
+    );
   }
   if (sym === 'CNYTHB') {
     const [usdThb, usdCny] = await Promise.all([
-      fetchYahooChartStandalone('USDTHB=X', range, interval, 5, intraday, withDate, isLongTerm, true),
-      fetchYahooChartStandalone('CNY=X', range, interval, 5, intraday, withDate, isLongTerm, true),
+      fetchYahooChartStandalone('USDTHB=X', range, interval, 5, intraday, withDate, isLongTerm, true, periodWindow),
+      fetchYahooChartStandalone('CNY=X', range, interval, 5, intraday, withDate, isLongTerm, true, periodWindow),
     ]);
-    if (usdThb.length >= 2 && usdCny.length >= 2) {
+    if (usdThb.length >= 1 && usdCny.length >= 1) {
       const cnyByKey = new Map<string, RawCandle>();
       for (const c of usdCny) cnyByKey.set(c.dateStr || String(c.time), c);
       const cross: RawCandle[] = [];
@@ -1509,6 +1524,135 @@ async function fetchForexCrossYahooStandalone(
     }
   }
   return [];
+}
+
+async function fetchOlderCandlesBeforeStandalone(
+  item: UniverseAssetItem,
+  tfRaw: string,
+  beforeSec: number
+): Promise<{ candles: RawCandle[]; hasMore: boolean }> {
+  const tf = tfRaw.toUpperCase();
+  const isFx = item.category === 'FOREX';
+  const isCrypto = item.category === 'CRYPTO';
+  const dec = getChartDecimalsStandalone(item);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ySym = getYahooSymbolStandalone(item);
+
+  const isIntraday = tf === '1D' || tf === '5D';
+  const isWeekly = tf === '3Y' || tf === '5Y';
+  const isMonthly = tf === '10Y' || tf === 'MAX';
+  const isLongTerm = isWeekly || isMonthly;
+  const withDate = tf === '5D';
+
+  const yInterval =
+    tf === '1D'
+      ? isFx
+        ? '15m'
+        : '5m'
+      : tf === '5D'
+      ? isFx
+        ? '1h'
+        : '15m'
+      : isWeekly
+      ? '1wk'
+      : isMonthly
+      ? '1mo'
+      : '1d';
+
+  const binanceInterval =
+    tf === '1D'
+      ? '5m'
+      : tf === '5D'
+      ? '30m'
+      : isWeekly
+      ? '1w'
+      : isMonthly
+      ? '1M'
+      : '1d';
+
+  if (isCrypto) {
+    const endTimeMs = Math.max(1, (beforeSec - 1) * 1000);
+    const bOlder = await fetchBinanceKlinesStandalone(
+      item.symbol,
+      binanceInterval,
+      500,
+      dec,
+      isIntraday,
+      withDate,
+      isLongTerm,
+      endTimeMs
+    );
+    const filtered = bOlder.filter((c) => c.time < beforeSec);
+    if (filtered.length > 0) {
+      return { candles: filtered, hasMore: filtered.length >= 20 };
+    }
+  }
+
+  const maxYahooLookbackSec =
+    yInterval === '5m' || yInterval === '15m'
+      ? 58 * 86400
+      : yInterval === '1h'
+      ? 720 * 86400
+      : null;
+
+  const earliestAllowed = maxYahooLookbackSec !== null ? nowSec - maxYahooLookbackSec : 0;
+  const period2 = beforeSec - 1;
+  if (period2 <= earliestAllowed + 60) {
+    return { candles: [], hasMore: false };
+  }
+
+  const chunkSpanSec =
+    yInterval === '5m'
+      ? 7 * 86400
+      : yInterval === '15m'
+      ? 14 * 86400
+      : yInterval === '1h'
+      ? 60 * 86400
+      : yInterval === '1d'
+      ? 2 * 365 * 86400
+      : yInterval === '1wk'
+      ? 5 * 365 * 86400
+      : 15 * 365 * 86400;
+
+  const period1 = Math.max(earliestAllowed, period2 - chunkSpanSec);
+  let older = await fetchYahooChartStandalone(
+    ySym,
+    '',
+    yInterval,
+    dec,
+    isIntraday,
+    withDate,
+    isLongTerm,
+    isFx,
+    { period1, period2 }
+  );
+
+  if (isFx && older.length < 3) {
+    const fxOlder = await fetchForexCrossYahooStandalone(
+      item.symbol,
+      '',
+      yInterval,
+      dec,
+      isIntraday,
+      withDate,
+      isLongTerm,
+      { period1, period2 }
+    );
+    if (fxOlder.length > older.length) older = fxOlder;
+  }
+
+  const filtered = older.filter((c) => c.time < beforeSec);
+  if (filtered.length === 0) {
+    return { candles: [], hasMore: false };
+  }
+
+  const reachedEarliestLimit = period1 <= earliestAllowed;
+  const hitListingStart =
+    !isIntraday && filtered[0].time > period1 + 45 * 86400 && filtered.length < 30;
+  return {
+    candles: filtered,
+    hasMore: !reachedEarliestLimit && !hitListingStart,
+  };
 }
 
 function getYahooSymbolStandalone(item: UniverseAssetItem): string {
@@ -3627,8 +3771,18 @@ export async function handleStandaloneApi(
     if (pathname === '/api/universe/chart') {
       const id = (parsed.searchParams.get('id') || '').trim();
       const tf = (parsed.searchParams.get('tf') || '3M').trim().toUpperCase();
+      const beforeRaw = Number(parsed.searchParams.get('before') || '0');
       const item = universeById.get(id) || universeBySymbol.get(id.toUpperCase());
       if (!item) return jsonResponse({ error: `ไม่พบสินทรัพย์ ${id}` }, 404);
+      if (Number.isFinite(beforeRaw) && beforeRaw > 0) {
+        const older = await fetchOlderCandlesBeforeStandalone(item, tf, Math.floor(beforeRaw));
+        return jsonResponse({
+          tf,
+          before: Math.floor(beforeRaw),
+          candles: older.candles,
+          hasMore: older.hasMore,
+        });
+      }
       const candles = await fetchAssetCandlesForTimeframe(item, tf);
       const firstClose = candles[0]?.close || item.price || 1;
       const lastClose = candles[candles.length - 1]?.close || item.price || firstClose;

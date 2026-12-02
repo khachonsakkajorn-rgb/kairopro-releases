@@ -46,6 +46,9 @@ interface InteractiveChartProps {
   asset: UniverseAssetItem;
   candles: RawCandle[];
   loading?: boolean;
+  loadingMoreHistory?: boolean;
+  hasMoreHistory?: boolean;
+  onLoadMoreHistory?: (oldestTimeSec: number) => void;
   timeframe: Timeframe;
   activePlan?: TimeframeTradePlan;
   lockedPlanRecord?: LockedAIPlanRecord | null;
@@ -349,6 +352,9 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   asset,
   candles,
   loading = false,
+  loadingMoreHistory = false,
+  hasMoreHistory = true,
+  onLoadMoreHistory,
   timeframe,
   activePlan,
   lockedPlanRecord,
@@ -372,10 +378,31 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const entryPrimitiveRef = useRef<EntryZoneBandPrimitive | null>(null);
-  const lastDatasetSigRef = useRef<string>('');
+  const lastMetaRef = useRef<{
+    assetId: string;
+    timeframe: Timeframe;
+    chartType: 'CANDLE' | 'LINE';
+    count: number;
+    firstTime: number;
+    lastTime: number;
+  } | null>(null);
   const barByTimeRef = useRef<Map<number, RawCandle>>(new Map());
+  const oldestTimeRef = useRef<number>(0);
+  const suppressBackfillUntilRef = useRef<number>(0);
   const onHoverRef = useRef(onHoverPrice);
   onHoverRef.current = onHoverPrice;
+  const backfillStateRef = useRef({
+    loading: false,
+    loadingMore: false,
+    hasMore: true,
+    onLoadMore: onLoadMoreHistory,
+  });
+  backfillStateRef.current = {
+    loading,
+    loadingMore: loadingMoreHistory,
+    hasMore: hasMoreHistory,
+    onLoadMore: onLoadMoreHistory,
+  };
 
   const [chartType, setChartType] = useState<'CANDLE' | 'LINE'>('CANDLE');
   const [showEMA, setShowEMA] = useState<boolean>(true);
@@ -402,11 +429,13 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     return () => mo.disconnect();
   }, []);
 
-  // Prepare 100% real, strictly sorted, deduplicated candles + FULL-HISTORY indicators!
+  // Prepare 100% real, strictly sorted, deduplicated FULL candles + FULL-HISTORY indicators!
+  // We NEVER discard older candles on 1M/3M/6M/YTD so users can drag left infinitely into older history.
   const prepared = useMemo(() => {
     if (!candles || candles.length === 0) {
       return {
         visibleBars: [] as RawCandle[],
+        initialWindowCount: 0,
         ema20: [] as LineData<Time>[],
         ema50: [] as LineData<Time>[],
         ema200: [] as LineData<Time>[],
@@ -416,10 +445,10 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         periodChangePct: 0,
         periodHigh: 0,
         periodLow: 0,
+        rangeLabel: '',
       };
     }
 
-    // Strictly ascending unique timestamps (lightweight-charts requirement)
     const unique: RawCandle[] = [];
     let lastT = -1;
     for (const c of candles) {
@@ -430,34 +459,19 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       unique.push({ ...c, time: safeT });
     }
 
-    // Compute indicators on FULL real history BEFORE slicing to the visible timeframe!
     const fullCloses = unique.map((c) => c.close);
     const fullEma20 = fullCloses.length >= 20 ? calcEMASeries(fullCloses, 20) : [];
     const fullEma50 = fullCloses.length >= 50 ? calcEMASeries(fullCloses, 50) : [];
     const fullEma200 = fullCloses.length >= 200 ? calcEMASeries(fullCloses, 200) : [];
     const fullBB = calcBollingerSeries(fullCloses, 20, 2);
 
-    // Slice daily window accurately (7-day weeks for Crypto, 5-day weeks for Equities/FX/Commodities)
-    let startIdx = 0;
-    const isCrypto = asset.category === 'CRYPTO';
-    if (timeframe === '1M') startIdx = Math.max(0, unique.length - (isCrypto ? 30 : 22));
-    else if (timeframe === '3M') startIdx = Math.max(0, unique.length - (isCrypto ? 90 : 65));
-    else if (timeframe === '6M') startIdx = Math.max(0, unique.length - (isCrypto ? 180 : 130));
-    else if (timeframe === '1Y') startIdx = Math.max(0, unique.length - (isCrypto ? 365 : 260));
-    else if (timeframe === 'YTD') {
-      const yearPrefix = `${new Date().getFullYear()}-`;
-      const firstYtd = unique.findIndex((c) => c.dateStr.startsWith(yearPrefix));
-      startIdx = firstYtd >= 0 && unique.length - firstYtd >= 2 ? firstYtd : Math.max(0, unique.length - 22);
-    }
-
-    const visibleBars = unique.slice(startIdx);
     const ema20: LineData<Time>[] = [];
     const ema50: LineData<Time>[] = [];
     const ema200: LineData<Time>[] = [];
     const bbUpper: LineData<Time>[] = [];
     const bbLower: LineData<Time>[] = [];
 
-    for (let i = startIdx; i < unique.length; i++) {
+    for (let i = 0; i < unique.length; i++) {
       const t = unique[i].time as UTCTimestamp;
       if (i >= 19 && fullEma20[i] > 0) ema20.push({ time: t, value: fullEma20[i] });
       if (i >= 49 && fullEma50[i] > 0) ema50.push({ time: t, value: fullEma50[i] });
@@ -466,21 +480,52 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       if (fullBB.lower[i] !== null) bbLower.push({ time: t, value: fullBB.lower[i]! });
     }
 
+    // Initial visible window count (all older candles stay loaded off to the left for seamless drag-pan!)
+    const isCrypto = asset.category === 'CRYPTO';
+    let initialWindowCount = unique.length;
+    if (timeframe === '1M') initialWindowCount = Math.min(unique.length, isCrypto ? 30 : 22);
+    else if (timeframe === '3M') initialWindowCount = Math.min(unique.length, isCrypto ? 90 : 65);
+    else if (timeframe === '6M') initialWindowCount = Math.min(unique.length, isCrypto ? 180 : 130);
+    else if (timeframe === '1Y') initialWindowCount = Math.min(unique.length, isCrypto ? 365 : 260);
+    else if (timeframe === 'YTD') {
+      const yearPrefix = `${new Date().getFullYear()}-`;
+      const firstYtd = unique.findIndex((c) => c.dateStr.startsWith(yearPrefix));
+      initialWindowCount =
+        firstYtd >= 0 && unique.length - firstYtd >= 2
+          ? unique.length - firstYtd
+          : Math.min(unique.length, 22);
+    }
+
+    const windowStart = Math.max(0, unique.length - initialWindowCount);
     let periodHigh = -Infinity;
     let periodLow = Infinity;
     let hasVolume = false;
-    for (const b of visibleBars) {
-      if (b.high > periodHigh) periodHigh = b.high;
-      if (b.low < periodLow) periodLow = b.low;
-      if (b.volume > 0) hasVolume = true;
+    for (let i = 0; i < unique.length; i++) {
+      if (unique[i].volume > 0) hasVolume = true;
+      if (i >= windowStart) {
+        if (unique[i].high > periodHigh) periodHigh = unique[i].high;
+        if (unique[i].low < periodLow) periodLow = unique[i].low;
+      }
     }
 
-    const firstPrice = visibleBars[0]?.open || visibleBars[0]?.close || 1;
-    const lastPrice = visibleBars[visibleBars.length - 1]?.close || firstPrice;
+    const firstWindowBar = unique[windowStart];
+    const lastBar = unique[unique.length - 1];
+    const firstPrice = firstWindowBar?.open || firstWindowBar?.close || 1;
+    const lastPrice = lastBar?.close || firstPrice;
     const periodChangePct = firstPrice > 0 ? ((lastPrice - firstPrice) / firstPrice) * 100 : 0;
 
+    const firstYear = unique[0] ? new Date(unique[0].time * 1000).getFullYear() : 0;
+    const lastYear = lastBar ? new Date(lastBar.time * 1000).getFullYear() : 0;
+    const rangeLabel =
+      firstYear > 0 && lastYear > 0
+        ? firstYear === lastYear
+          ? `${lastYear}`
+          : `${firstYear}–${lastYear}`
+        : '';
+
     return {
-      visibleBars,
+      visibleBars: unique,
+      initialWindowCount,
       ema20,
       ema50,
       ema200,
@@ -490,19 +535,23 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       periodChangePct,
       periodHigh: Number.isFinite(periodHigh) ? periodHigh : 0,
       periodLow: Number.isFinite(periodLow) ? periodLow : 0,
+      rangeLabel,
     };
   }, [candles, timeframe, asset.category]);
 
-  const magicData = useMemo(
-    () => (showMagicOverlay ? computeMagicOverlays(prepared.visibleBars) : null),
-    [showMagicOverlay, prepared.visibleBars]
-  );
+  const magicData = useMemo(() => {
+    if (!showMagicOverlay) return null;
+    // Compute Magic Trendlines on the most relevant recent window so lines stay crisp & actionable
+    const windowSlice = prepared.visibleBars.slice(-Math.max(65, Math.min(260, prepared.initialWindowCount || 130)));
+    return computeMagicOverlays(windowSlice);
+  }, [showMagicOverlay, prepared.visibleBars, prepared.initialWindowCount]);
 
-  // Keep lookup map fresh for instant crosshair hover readout
+  // Keep lookup map & oldest timestamp fresh for hover readout + infinite left-scroll backfill
   useEffect(() => {
     const map = new Map<number, RawCandle>();
     for (const b of prepared.visibleBars) map.set(b.time, b);
     barByTimeRef.current = map;
+    oldestTimeRef.current = prepared.visibleBars[0]?.time || 0;
   }, [prepared.visibleBars]);
 
   // 1) Mount TradingView lightweight-charts instance ONCE on persistent container + live ResizeObserver
@@ -589,6 +638,23 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       }
     });
 
+    // Infinite Left-Scroll Historical Backfill (TradingView-style lazy loading!)
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (!range) return;
+      const st = backfillStateRef.current;
+      if (
+        range.from < 18 &&
+        oldestTimeRef.current > 0 &&
+        !st.loading &&
+        !st.loadingMore &&
+        st.hasMore &&
+        st.onLoadMore &&
+        Date.now() > suppressBackfillUntilRef.current
+      ) {
+        st.onLoadMore(oldestTimeRef.current);
+      }
+    });
+
     return () => {
       ro.disconnect();
       chart.remove();
@@ -605,7 +671,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       markersPluginRef.current = null;
       priceLinesRef.current = [];
       entryPrimitiveRef.current = null;
-      lastDatasetSigRef.current = '';
+      lastMetaRef.current = null;
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -665,7 +731,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     markersPluginRef.current = null;
     priceLinesRef.current = [];
     entryPrimitiveRef.current = null;
-    lastDatasetSigRef.current = '';
+    lastMetaRef.current = null;
 
     const minMove = Number((1 / Math.pow(10, decimals)).toFixed(decimals));
     const priceFormat = { type: 'price' as const, precision: decimals, minMove };
@@ -761,7 +827,10 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     }
   }, [chartType, decimals]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 4) Sync OHLCV data + indicators (uses zero-flicker `.update()` on live ticks!)
+  // 4) Sync OHLCV data + indicators:
+  //    - Live tick: fast 0.1ms `.update()` (preserves exact zoom/pan)
+  //    - Historical left-prepend: `.setData()` + shifts logical range by `+addedLeft` (ZERO jump!)
+  //    - New asset/timeframe: `.setData()` + focuses initial window nicely on the right
   useEffect(() => {
     const chart = chartRef.current;
     const main = mainSeriesRef.current;
@@ -779,16 +848,22 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       magicResSeriesRef.current?.setData([]);
       magicSupSeriesRef.current?.setData([]);
       markersPluginRef.current?.setMarkers([]);
-      lastDatasetSigRef.current = '';
+      lastMetaRef.current = null;
       return;
     }
 
     const firstT = bars[0].time;
     const lastBar = bars[bars.length - 1];
-    const sig = `${asset.id}|${timeframe}|${chartType}|${bars.length}|${firstT}|${lastBar.time}`;
+    const prev = lastMetaRef.current;
 
-    if (lastDatasetSigRef.current === sig) {
-      // Fast 60fps in-place update of ONLY the rightmost live candle (preserves zoom/pan!)
+    const isSameView =
+      prev !== null &&
+      prev.assetId === asset.id &&
+      prev.timeframe === timeframe &&
+      prev.chartType === chartType;
+
+    // Case A: Live price tick on the rightmost bar
+    if (isSameView && prev.count === bars.length && prev.firstTime === firstT && prev.lastTime === lastBar.time) {
       if (chartType === 'CANDLE') {
         (main as ISeriesApi<'Candlestick'>).update({
           time: lastBar.time as UTCTimestamp,
@@ -816,7 +891,20 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       return;
     }
 
-    lastDatasetSigRef.current = sig;
+    // Case B: Older historical bars prepended to the left -> preserve user's exact viewport!
+    const isLeftPrepend =
+      isSameView && firstT < prev.firstTime && bars.length > prev.count;
+    const prevRange = isLeftPrepend ? chart.timeScale().getVisibleLogicalRange() : null;
+    const addedLeft = isLeftPrepend ? bars.length - prev.count : 0;
+
+    lastMetaRef.current = {
+      assetId: asset.id,
+      timeframe,
+      chartType,
+      count: bars.length,
+      firstTime: firstT,
+      lastTime: lastBar.time,
+    };
 
     if (chartType === 'CANDLE') {
       const candleData: CandlestickData<Time>[] = bars.map((b) => ({
@@ -861,7 +949,20 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     bbUpperSeriesRef.current?.setData(showBB ? prepared.bbUpper : []);
     bbLowerSeriesRef.current?.setData(showBB ? prepared.bbLower : []);
 
-    chart.timeScale().fitContent();
+    suppressBackfillUntilRef.current = Date.now() + 260;
+    if (isLeftPrepend && prevRange) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: prevRange.from + addedLeft,
+        to: prevRange.to + addedLeft,
+      });
+    } else if (prepared.initialWindowCount > 0 && prepared.initialWindowCount < bars.length) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, bars.length - prepared.initialWindowCount),
+        to: bars.length + 3,
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
   }, [prepared, asset.id, timeframe, chartType, showVolume, showEMA, showBB]);
 
   // 5) Toggle indicators cleanly without resetting zoom
@@ -1007,7 +1108,18 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       : 0;
 
   const handleResetZoom = () => {
-    chartRef.current?.timeScale().fitContent();
+    const chart = chartRef.current;
+    if (!chart) return;
+    const total = prepared.visibleBars.length;
+    suppressBackfillUntilRef.current = Date.now() + 260;
+    if (prepared.initialWindowCount > 0 && prepared.initialWindowCount < total) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, total - prepared.initialWindowCount),
+        to: total + 3,
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
   };
 
   return (
@@ -1199,6 +1311,38 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       {/* Main TradingView Lightweight-Charts Canvas Container (Always Mounted -> Zero Dead ResizeObserver!) */}
       <div className="relative w-full h-[340px] rounded-2xl border border-[#EAEEF4] bg-white overflow-hidden">
         <div ref={containerRef} className="w-full h-full" />
+
+        {/* Subtle Top-Left Infinite Historical Backfill Indicator */}
+        {!loading && prepared.visibleBars.length > 0 && (
+          <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
+            {loadingMoreHistory ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 dark:bg-[#1C1C1F]/90 border border-[#E2E8F0] text-[10px] font-extrabold text-[#00A83E] shadow-xs backdrop-blur-xs">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>กำลังโหลดแท่งเทียนย้อนหลังเพิ่ม...</span>
+              </span>
+            ) : hasMoreHistory && onLoadMoreHistory ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (oldestTimeRef.current > 0) onLoadMoreHistory(oldestTimeRef.current);
+                }}
+                title="คลิกหรือลากกราฟไปทางซ้ายเพื่อโหลดข้อมูลจริงย้อนหลังเพิ่ม"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/85 dark:bg-[#1C1C1F]/85 hover:bg-white border border-[#E2E8F0] text-[10px] font-bold text-[#64748B] hover:text-[#111111] shadow-xs backdrop-blur-xs transition cursor-pointer"
+              >
+                <span>
+                  ← {prepared.rangeLabel} ({prepared.visibleBars.length.toLocaleString()} แท่ง) • โหลดย้อนหลังเพิ่ม
+                </span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-[#1C1C1F]/80 border border-[#E2E8F0] text-[10px] font-bold text-[#94A3B8] backdrop-blur-xs">
+                <span>
+                  ครบข้อมูลจริงตั้งแต่จุดเริ่มต้น ({prepared.rangeLabel} •{' '}
+                  {prepared.visibleBars.length.toLocaleString()} แท่ง)
+                </span>
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Non-destructive Loading Overlay */}
         {loading && (

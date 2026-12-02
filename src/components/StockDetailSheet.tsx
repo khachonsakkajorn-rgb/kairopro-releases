@@ -287,13 +287,22 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
 
   const prevAssetId = useRef(asset.id);
   const tfCacheAtRef = useRef<Record<string, number>>({});
+  const backfillAbortRef = useRef<AbortController | null>(null);
+  const backfillInFlightRef = useRef<boolean>(false);
+  const [loadingMoreHistory, setLoadingMoreHistory] = useState<boolean>(false);
+  const [exhaustedHistoryMap, setExhaustedHistoryMap] = useState<Record<string, boolean>>({});
+
   useEffect(() => {
     if (prevAssetId.current !== asset.id) {
       if (tfAbortRef.current) tfAbortRef.current.abort();
+      if (backfillAbortRef.current) backfillAbortRef.current.abort();
+      backfillInFlightRef.current = false;
       tfCacheAtRef.current = {};
       setDailyCandles([]);
       setTfCandlesMap({});
       setLoadingTfChart(false);
+      setLoadingMoreHistory(false);
+      setExhaustedHistoryMap({});
       setHoverPrice(null);
       setHoverLabel(null);
       setNews([]);
@@ -320,8 +329,77 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     return () => {
       if (abortRef.current) abortRef.current.abort();
       if (tfAbortRef.current) tfAbortRef.current.abort();
+      if (backfillAbortRef.current) backfillAbortRef.current.abort();
     };
   }, [asset.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleLoadMoreHistory = useCallback(
+    (oldestTimeSec: number) => {
+      const isDailyWindow =
+        timeframe === '1M' ||
+        timeframe === '3M' ||
+        timeframe === '6M' ||
+        timeframe === 'YTD' ||
+        timeframe === '1Y';
+      const bucketKey = isDailyWindow ? 'DAILY' : timeframe;
+      if (
+        !Number.isFinite(oldestTimeSec) ||
+        oldestTimeSec <= 0 ||
+        backfillInFlightRef.current ||
+        exhaustedHistoryMap[bucketKey]
+      ) {
+        return;
+      }
+
+      backfillInFlightRef.current = true;
+      setLoadingMoreHistory(true);
+      if (backfillAbortRef.current) backfillAbortRef.current.abort();
+      const ctrl = new AbortController();
+      backfillAbortRef.current = ctrl;
+
+      apiFetch(
+        `/api/universe/chart?id=${encodeURIComponent(asset.id)}&tf=${encodeURIComponent(
+          timeframe
+        )}&before=${Math.floor(oldestTimeSec)}`,
+        { signal: ctrl.signal }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (ctrl.signal.aborted) return;
+          const older: RawCandle[] = Array.isArray(json?.candles) ? json.candles : [];
+          const hasMore = Boolean(json?.hasMore);
+
+          if (older.length > 0) {
+            const mergeUnique = (prev: RawCandle[]) => {
+              const map = new Map<number, RawCandle>();
+              for (const c of older) map.set(c.time, c);
+              for (const c of prev) map.set(c.time, c);
+              return Array.from(map.values()).sort((a, b) => a.time - b.time);
+            };
+            if (isDailyWindow) {
+              setDailyCandles((prev) => mergeUnique(prev));
+            } else {
+              setTfCandlesMap((prev) => ({
+                ...prev,
+                [timeframe]: mergeUnique(prev[timeframe] || []),
+              }));
+            }
+          }
+
+          if (!hasMore || older.length === 0) {
+            setExhaustedHistoryMap((prev) => ({ ...prev, [bucketKey]: true }));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!ctrl.signal.aborted) {
+            backfillInFlightRef.current = false;
+            setLoadingMoreHistory(false);
+          }
+        });
+    },
+    [asset.id, timeframe, exhaustedHistoryMap]
+  );
 
   const handleTimeframeChange = useCallback(
     (tf: Timeframe) => {
@@ -1058,6 +1136,19 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               planStatusLabel={lockedPlanBundle.statusLabelThai}
               onForceRefreshPlan={() => setPlanRefreshNonce((n) => n + 1)}
               loading={(loadingDetail && dailyCandles.length === 0) || loadingTfChart}
+              loadingMoreHistory={loadingMoreHistory}
+              hasMoreHistory={
+                !exhaustedHistoryMap[
+                  timeframe === '1M' ||
+                  timeframe === '3M' ||
+                  timeframe === '6M' ||
+                  timeframe === 'YTD' ||
+                  timeframe === '1Y'
+                    ? 'DAILY'
+                    : timeframe
+                ]
+              }
+              onLoadMoreHistory={handleLoadMoreHistory}
               timeframe={timeframe}
               onTimeframeChange={handleTimeframeChange}
               onHoverPrice={(p, lbl) => {

@@ -1,15 +1,15 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.17",
-  "releasedAt": "2026-12-02T15:05:00.000Z",
+  "version": "1.0.18",
+  "releasedAt": "2026-12-02T15:16:00.000Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.17",
-  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.17/KairoPro-1.0.17-Windows.exe",
-  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.17/KairoPro-1.0.17-macOS.dmg",
-  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.17/KairoPro-1.0.17-Android.apk",
+  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.18",
+  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.18/KairoPro-1.0.18-Windows.exe",
+  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.18/KairoPro-1.0.18-macOS.dmg",
+  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.18/KairoPro-1.0.18-Android.apk",
   "notesThai": [
-    "ยกเครื่องกราฟแท่งเทียนใหม่ทั้งหมดด้วย TradingView Lightweight-Charts แท้ (HTML5 Canvas 60fps): แท่งเทียนคมชัดทุกไทม์เฟรม ซูม/ลากได้ลื่นไหล มีแกนราคาด้านขวาและแกนเวลาจริง ไม่มีแท่งบีบแบนบน 1D/5D และลบการยุบรวมแท่งเทียนผิดรูปทิ้งทั้งหมด",
-    "แก้ต้นตอข้อมูล OHLC จริงในแอป Desktop/Mobile ครบทุกตลาด 100%: แก้บั๊กสินค้าโภคภัณฑ์ 17 ชนิด (เงิน/น้ำมัน/ทองแดง ฯลฯ) ดึงกราฟผิดเป็นทองคำ, ใช้ Binance Klines ตรงทุกไทม์เฟรมสำหรับคริปโต, ซ่อมแท่งฟอเร็กซ์ (USDTHB/EURUSD/CNYTHB), เลิกทับราคาเปิดรายสัปดาห์-รายเดือน และยกเลิกแท่งเทียนจำลองปลอมทั้งหมด",
-    "ปรับหน้าต่าง Update Center ให้พอดีหน้าจอทุกขนาด (ตรึงปุ่มอัปเดตไว้ด้านบนเสมอ) พร้อมย้ายช่องทางหลักเป็น github.com/mrkajorn/kairopro-releases"
+    "ระบบโหลดกราฟย้อนหลังไม่จำกัด (Infinite Left-Scroll Backfill): ยิ่งเลื่อนกราฟไปทางซ้าย ยิ่งโหลดแท่งเทียนจริงย้อนหลังเพิ่มอัตโนมัติทีละ ~500 แท่ง (2 ปี/ครั้ง สำหรับรายวัน, 5 ปี/ครั้ง สำหรับรายสัปดาห์, 15 ปี/ครั้ง สำหรับรายเดือน และ +500 แท่ง/ครั้ง จาก Binance สำหรับคริปโต) ย้อนได้ไกลสุดถึงวันเข้าตลาดจริง (IPO/Listing) โดยไม่กระตุกหรือเด้งกลับ",
+    "กราฟแท่งเทียน TradingView Lightweight-Charts แท้ (HTML5 Canvas 60fps) พร้อมโซนเข้าซื้อสีเหลือง, Magic Chart ตีเส้นแนวโน้ม-แนวรับ/แนวต้านจริง และแก้ข้อมูล OHLC ครบทุกตลาด 100% ทั้ง Desktop, Mobile และ Server",
+    "ปรับหน้าต่าง Update Center ให้พอดีหน้าจอทุกขนาด พร้อมย้ายช่องทางหลักเป็น github.com/mrkajorn/kairopro-releases"
   ]
 }
