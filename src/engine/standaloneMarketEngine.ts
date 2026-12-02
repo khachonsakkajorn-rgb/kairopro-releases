@@ -28,6 +28,9 @@ import {
 } from './localPortfolioStore';
 import { loadLocalPrefsSync, loadPrefsFromIdb, saveLocalPrefsSync, savePrefsToIdb } from './localPrefsStore';
 import { getMineralConfig, MINERAL_COMMODITIES } from '../data/commodities';
+import { EconomicCalendarEvent, normalizeEconomicEvents } from './economicCalendar';
+
+let econCalCache: { expiresAt: number; events: EconomicCalendarEvent[] } | null = null;
 import { getForexGlobalClockSummary } from '../utils/forexZones';
 
 interface MultiFXPayloadItem {
@@ -3639,6 +3642,28 @@ export async function handleStandaloneApi(
         usdThbRate: usdRate,
       });
       return jsonResponse(report);
+    }
+
+    if (pathname === '/api/universe/economic-calendar') {
+      if (econCalCache && econCalCache.expiresAt > Date.now()) {
+        return jsonResponse({ events: econCalCache.events, updatedAt: new Date().toISOString() });
+      }
+      const [thisWk, nextWk] = await Promise.all([
+        httpGetJson<any[]>('https://nfs.faireconomy.media/ff_calendar_thisweek.json', {}, 4500),
+        httpGetJson<any[]>('https://nfs.faireconomy.media/ff_calendar_nextweek.json', {}, 4500),
+      ]);
+      const raw = [
+        ...(thisWk.ok && Array.isArray(thisWk.data) ? thisWk.data : []),
+        ...(nextWk.ok && Array.isArray(nextWk.data) ? nextWk.data : []),
+      ];
+      const events = normalizeEconomicEvents(raw);
+      if (events.length > 0) {
+        econCalCache = { expiresAt: Date.now() + 15 * 60 * 1000, events };
+      }
+      return jsonResponse({
+        events: events.length > 0 ? events : econCalCache?.events || [],
+        updatedAt: new Date().toISOString(),
+      });
     }
 
     return jsonResponse({ error: `Unknown endpoint: ${pathname}` }, 404);

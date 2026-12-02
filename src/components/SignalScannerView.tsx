@@ -41,6 +41,7 @@ import {
 import { apiFetch } from '../engine/apiFetch';
 import { getAssetLogoUrl } from '../engine/httpClient';
 import { ForexMarketZonesBar } from './ForexMarketZonesBar';
+import { EconomicCalendarCard } from './EconomicCalendarCard';
 
 export const AssetLogoAvatar: React.FC<{
   asset: UniverseAssetItem;
@@ -950,6 +951,9 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* 3B. LIVE GLOBAL ECONOMIC CALENDAR (HIGH-IMPACT MACRO EVENTS IN THAI TIME) */}
+      <EconomicCalendarCard defaultExpanded={false} />
 
       {/* 4. SPACIOUS, HIGH-CLARITY RESPONSIVE ASSET CARDS */}
       {loading && items.length === 0 ? (

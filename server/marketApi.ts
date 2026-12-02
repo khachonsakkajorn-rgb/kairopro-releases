@@ -7,6 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { runOnDeviceAIAnalyst } from '../src/engine/aiAnalystEngine';
 import { getMineralConfig, MINERAL_COMMODITIES } from '../src/data/commodities';
 import { getForexGlobalClockSummary } from '../src/utils/forexZones';
+import {
+  EconomicCalendarEvent,
+  normalizeEconomicEvents,
+} from '../src/engine/economicCalendar';
+
+let econCalCache: { expiresAt: number; events: EconomicCalendarEvent[] } | null = null;
 
 const __serverDir = path.dirname(fileURLToPath(import.meta.url));
 const PYTHON_ANALYST_SCRIPT = path.join(__serverDir, 'python_ai_analyst.py');
@@ -5792,6 +5798,51 @@ export function marketApiPlugin(): Plugin {
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.end(JSON.stringify(healthReport || { error: 'Portfolio analysis failed' }));
+            return;
+          }
+
+          if (pathname === '/api/universe/economic-calendar') {
+            if (econCalCache && econCalCache.expiresAt > Date.now()) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(
+                JSON.stringify({
+                  events: econCalCache.events,
+                  updatedAt: new Date().toISOString(),
+                })
+              );
+              return;
+            }
+            const [thisWk, nextWk] = await Promise.all([
+              fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', {
+                headers: { 'User-Agent': 'Mozilla/5.0' },
+                signal: AbortSignal.timeout(4500),
+              })
+                .then((r) => (r.ok ? r.json() : []))
+                .catch(() => []),
+              fetch('https://nfs.faireconomy.media/ff_calendar_nextweek.json', {
+                headers: { 'User-Agent': 'Mozilla/5.0' },
+                signal: AbortSignal.timeout(4500),
+              })
+                .then((r) => (r.ok ? r.json() : []))
+                .catch(() => []),
+            ]);
+            const raw = [
+              ...(Array.isArray(thisWk) ? thisWk : []),
+              ...(Array.isArray(nextWk) ? nextWk : []),
+            ];
+            const events = normalizeEconomicEvents(raw);
+            if (events.length > 0) {
+              econCalCache = { expiresAt: Date.now() + 15 * 60 * 1000, events };
+            }
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(
+              JSON.stringify({
+                events: events.length > 0 ? events : econCalCache?.events || [],
+                updatedAt: new Date().toISOString(),
+              })
+            );
             return;
           }
 

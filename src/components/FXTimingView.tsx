@@ -17,6 +17,7 @@ import { MiniSparklineSVG, RsiGaugeSVG } from './VisualWidgets';
 import { formatCurrency } from '../utils/format';
 import { getAssetLogoUrl } from '../engine/httpClient';
 import { ForexMarketZonesBar } from './ForexMarketZonesBar';
+import { EconomicCalendarCard } from './EconomicCalendarCard';
 
 interface FXTimingViewProps {
   fxMap: Partial<Record<FXCurrencyCode, FXTimingAnalysis>>;
@@ -174,6 +175,9 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
     <div className="space-y-5">
       {/* 0. LIVE 4-ZONE FOREX SESSION CLOCKS */}
       <ForexMarketZonesBar compact />
+
+      {/* 0B. LIVE GLOBAL ECONOMIC CALENDAR (HIGH-IMPACT MACRO EVENTS) */}
+      <EconomicCalendarCard defaultExpanded={false} />
 
       {/* 1. HEADER & 14-CURRENCY VISUAL SELECTOR GRID */}
       <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-4">
