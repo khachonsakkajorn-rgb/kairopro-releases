@@ -491,7 +491,26 @@ export const App: React.FC = () => {
         const json = await res.json();
         if (controller.signal.aborted) return;
 
-        const nextItems: UniverseAssetItem[] = json.items || [];
+        const nowTick = Date.now();
+        const incomingItems: UniverseAssetItem[] = json.items || [];
+        const itemsByIdPrev = new Map(itemsRef.current.map((x) => [x.id, x]));
+        const nextItems = incomingItems.map((it) => {
+          const tickAge = nowTick - (lastLiveTickRef.current.get(it.id) || 0);
+          const fresher = itemsByIdPrev.get(it.id);
+          if (fresher && tickAge < 12_000) {
+            return {
+              ...it,
+              price: fresher.price,
+              changePercent: fresher.changePercent,
+              extPrice: fresher.extPrice,
+              extChangePercent: fresher.extChangePercent,
+              extLabel: fresher.extLabel,
+              dayHigh: fresher.dayHigh ?? it.dayHigh,
+              dayLow: fresher.dayLow ?? it.dayLow,
+            };
+          }
+          return it;
+        });
         setItems(nextItems);
         setClocks(json.clocks || []);
         setMarketPulse(json.marketPulse || []);
@@ -500,22 +519,25 @@ export const App: React.FC = () => {
         setFilteredTotal(json.filteredTotal || 0);
         setHasMore(Boolean(json.hasMore));
 
-        // Update liveAssetMap for real-time Portfolio P&L
+        // Update liveAssetMap for real-time Portfolio P&L (preserve fresher 1s ticks!)
         setLiveAssetMap((prevMap) => {
           const next = { ...prevMap, ...(json.trackedItems || {}) };
           for (const it of nextItems) {
+            const tickAge = nowTick - (lastLiveTickRef.current.get(it.id) || 0);
+            const cur = next[it.id];
+            if (cur && tickAge < 12_000) continue;
             next[it.id] = it;
             next[it.symbol] = it;
           }
           return next;
         });
 
-        // Keep selectedAsset live-synced (price only, same ref if no price change!)
+        // Keep selectedAsset live-synced ONLY if no recent 1s quote is fresher
         const curr = selectedAssetRef.current;
-        if (curr) {
+        if (curr && nowTick - (lastLiveTickRef.current.get(curr.id) || 0) >= 6000) {
           const updated =
             json.trackedItems?.[curr.id] ||
-            (json.items as UniverseAssetItem[])?.find((x) => x.id === curr.id);
+            nextItems.find((x) => x.id === curr.id);
           if (updated && (updated.price !== curr.price || updated.changePercent !== curr.changePercent)) {
             setSelectedAsset({ ...curr, price: updated.price, changePercent: updated.changePercent, session: updated.session, sessionLabelThai: updated.sessionLabelThai, extPrice: updated.extPrice, extChangePercent: updated.extChangePercent, extLabel: updated.extLabel });
           }
@@ -598,6 +620,7 @@ export const App: React.FC = () => {
 
   const itemsRef = useRef<UniverseAssetItem[]>([]);
   itemsRef.current = items;
+  const lastLiveTickRef = useRef<Map<string, number>>(new Map());
 
   // Adaptive Full Universe Polling: 20s when active, 45s when closed (rankings/signals/clocks)
   useEffect(() => {
@@ -624,26 +647,37 @@ export const App: React.FC = () => {
     };
   }, [fetchUniverse]);
 
-  // TRUE Real-Time 3-Second Live Price Ticker for all visible cards, portfolio & market pulse!
+  // TRUE Real-Time 1-Second Live Price Streamer (visible cards, portfolio, FX & market pulse!)
   useEffect(() => {
     let active = true;
     let inFlight = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
 
     const tickLivePrices = async () => {
-      if (!active || inFlight || document.hidden) return;
+      if (!active) return;
+      if (inFlight || document.hidden) {
+        timerId = setTimeout(tickLivePrices, 1000);
+        return;
+      }
       const idSet = new Set<string>();
-      for (const it of itemsRef.current.slice(0, 30)) idSet.add(it.id);
+      for (const it of itemsRef.current.slice(0, 36)) idSet.add(it.id);
       if (selectedAssetRef.current) idSet.add(selectedAssetRef.current.id);
       for (const t of tradesRef.current) {
         if (t.assetId) idSet.add(t.assetId);
       }
       for (const w of prefsRef.current.watchlist.slice(0, 10)) idSet.add(w);
-      const ids = Array.from(idSet).slice(0, 45);
-      if (ids.length === 0) return;
+      const ids = Array.from(idSet).slice(0, 50);
+      if (ids.length === 0) {
+        timerId = setTimeout(tickLivePrices, 1000);
+        return;
+      }
 
       inFlight = true;
       try {
-        const res = await apiFetch(`/api/universe/live-batch?ids=${encodeURIComponent(ids.join(','))}`);
+        const res = await apiFetch(
+          `/api/universe/live-batch?ids=${encodeURIComponent(ids.join(','))}&_ts=${Date.now()}`,
+          { cache: 'no-store' }
+        );
         if (!res.ok || !active) return;
         const json = await res.json();
         const quotes = (json.quotes || {}) as Record<
@@ -659,8 +693,43 @@ export const App: React.FC = () => {
           }
         >;
 
+        const tickMs = Date.now();
+        for (const qId of Object.keys(quotes)) {
+          lastLiveTickRef.current.set(qId, tickMs);
+        }
+
         if (Array.isArray(json.marketPulse) && json.marketPulse.length > 0) {
           setMarketPulse(json.marketPulse);
+        }
+        if (Array.isArray(json.clocks) && json.clocks.length > 0) {
+          setClocks(json.clocks);
+        }
+        if (json.fxUpdates && typeof json.fxUpdates === 'object') {
+          const fxUpd = json.fxUpdates as Record<string, { priceTHB: number; changePercent: number }>;
+          if (fxUpd.USD?.priceTHB && fxUpd.USD.priceTHB > 20) {
+            setUsdThbRate(fxUpd.USD.priceTHB);
+          }
+          setFxMap((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const [code, upd] of Object.entries(fxUpd)) {
+              const cKey = code as FXCurrencyCode;
+              const existing = next[cKey];
+              if (
+                existing &&
+                upd?.priceTHB > 0 &&
+                (existing.currentRate !== upd.priceTHB || existing.changePercent !== upd.changePercent)
+              ) {
+                changed = true;
+                next[cKey] = {
+                  ...existing,
+                  currentRate: upd.priceTHB,
+                  changePercent: upd.changePercent,
+                };
+              }
+            }
+            return changed ? next : prev;
+          });
         }
 
         setItems((prev) => {
@@ -744,17 +813,23 @@ export const App: React.FC = () => {
         // ignore transient tick errors
       } finally {
         inFlight = false;
+        if (active) {
+          timerId = setTimeout(tickLivePrices, 1000);
+        }
       }
     };
 
-    const timer = setInterval(tickLivePrices, 3000);
+    timerId = setTimeout(tickLivePrices, 1000);
     const onVisChange = () => {
-      if (!document.hidden) tickLivePrices();
+      if (!document.hidden && !inFlight) {
+        if (timerId) clearTimeout(timerId);
+        void tickLivePrices();
+      }
     };
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
       active = false;
-      clearInterval(timer);
+      if (timerId) clearTimeout(timerId);
       document.removeEventListener('visibilitychange', onVisChange);
     };
   }, []);

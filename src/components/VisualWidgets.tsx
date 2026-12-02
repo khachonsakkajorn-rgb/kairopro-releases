@@ -35,7 +35,7 @@ export const MiniScoreRing: React.FC<{
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="#EAEFF5"
+          stroke="#253145"
           strokeWidth={strokeWidth}
         />
         <circle
@@ -253,7 +253,7 @@ export const RsiGaugeSVG: React.FC<{ rsi: number }> = ({ rsi }) => {
   const r = 74;
   const nx = cx + r * Math.cos(rad);
   const ny = cy - r * Math.sin(rad);
-  const dotColor = val <= 35 ? '#00C853' : val >= 70 ? '#EB3B5A' : '#111111';
+  const dotColor = val <= 35 ? '#5DF591' : val >= 70 ? '#FB7185' : '#F1F5F9';
   const statusLabel = val <= 30 ? 'ขายมากเกินไป' : val >= 70 ? 'ซื้อมากเกินไป' : 'โซนสมดุล';
 
   // Exact arc endpoints on radius 74 centered at (110, 96):
@@ -273,7 +273,7 @@ export const RsiGaugeSVG: React.FC<{ rsi: number }> = ({ rsi }) => {
         <path
           d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
           fill="none"
-          stroke="#EAEFF5"
+          stroke="#253145"
           strokeWidth="12"
           strokeLinecap="round"
         />
@@ -289,13 +289,13 @@ export const RsiGaugeSVG: React.FC<{ rsi: number }> = ({ rsi }) => {
         <path
           d={`M ${x70.toFixed(1)} ${y70.toFixed(1)} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
           fill="none"
-          stroke="#FDA4AF"
+          stroke="#FB7185"
           strokeWidth="12"
           strokeLinecap="round"
         />
         {/* Needle Dot */}
-        <circle cx={nx} cy={ny} r="11" fill={dotColor} fillOpacity="0.14" />
-        <circle cx={nx} cy={ny} r="7.5" fill={dotColor} stroke="#FFFFFF" strokeWidth="3" />
+        <circle cx={nx} cy={ny} r="11" fill={dotColor} fillOpacity="0.18" />
+        <circle cx={nx} cy={ny} r="7.5" fill={dotColor} stroke="#0D131D" strokeWidth="3" />
 
         {/* Crisp Centered Value */}
         <text
@@ -304,7 +304,7 @@ export const RsiGaugeSVG: React.FC<{ rsi: number }> = ({ rsi }) => {
           textAnchor="middle"
           fontSize="30"
           fontWeight="900"
-          fill="#111111"
+          fill="#F1F5F9"
           style={{ fontFamily: 'inherit' }}
         >
           {val.toFixed(0)}
@@ -315,7 +315,7 @@ export const RsiGaugeSVG: React.FC<{ rsi: number }> = ({ rsi }) => {
           textAnchor="middle"
           fontSize="11.5"
           fontWeight="700"
-          fill="#64748B"
+          fill="#94A3B8"
           style={{ fontFamily: 'inherit' }}
         >
           RSI(14) • {statusLabel}
@@ -357,30 +357,30 @@ export const FourPillarRadarSVG: React.FC<{
             key={k}
             points={`${cx},${cy - rr} ${cx + rr},${cy} ${cx},${cy + rr} ${cx - rr},${cy}`}
             fill="none"
-            stroke="#E5EAF0"
+            stroke="#263349"
             strokeWidth="1.2"
           />
         );
       })}
       {/* Axes */}
-      <line x1={cx} y1={cy - maxR} x2={cx} y2={cy + maxR} stroke="#E5EAF0" strokeWidth="1.2" />
-      <line x1={cx - maxR} y1={cy} x2={cx + maxR} y2={cy} stroke="#E5EAF0" strokeWidth="1.2" />
+      <line x1={cx} y1={cy - maxR} x2={cx} y2={cy + maxR} stroke="#263349" strokeWidth="1.2" />
+      <line x1={cx - maxR} y1={cy} x2={cx + maxR} y2={cy} stroke="#263349" strokeWidth="1.2" />
 
       {/* Data Polygon */}
       <polygon
         points={poly}
         fill="#5DF591"
-        fillOpacity="0.36"
-        stroke="#00B843"
+        fillOpacity="0.28"
+        stroke="#5DF591"
         strokeWidth="2.4"
         strokeLinejoin="round"
       />
 
       {/* Vertex Dots */}
-      <circle cx={cx} cy={tY} r="4.5" fill="#00B843" stroke="#FFFFFF" strokeWidth="2" />
-      <circle cx={mX} cy={cy} r="4.5" fill="#00B843" stroke="#FFFFFF" strokeWidth="2" />
-      <circle cx={cx} cy={fY} r="4.5" fill="#00B843" stroke="#FFFFFF" strokeWidth="2" />
-      <circle cx={sX} cy={cy} r="4.5" fill="#00B843" stroke="#FFFFFF" strokeWidth="2" />
+      <circle cx={cx} cy={tY} r="4.5" fill="#5DF591" stroke="#0D131D" strokeWidth="2" />
+      <circle cx={mX} cy={cy} r="4.5" fill="#5DF591" stroke="#0D131D" strokeWidth="2" />
+      <circle cx={cx} cy={fY} r="4.5" fill="#5DF591" stroke="#0D131D" strokeWidth="2" />
+      <circle cx={sX} cy={cy} r="4.5" fill="#5DF591" stroke="#0D131D" strokeWidth="2" />
 
       {/* Generous Crisp Axis Labels */}
       <text
@@ -389,7 +389,7 @@ export const FourPillarRadarSVG: React.FC<{
         textAnchor="middle"
         fontSize="12"
         fontWeight="800"
-        fill="#111111"
+        fill="#F1F5F9"
         style={{ fontFamily: 'inherit' }}
       >
         กราฟ {technical}
@@ -400,7 +400,7 @@ export const FourPillarRadarSVG: React.FC<{
         textAnchor="start"
         fontSize="12"
         fontWeight="800"
-        fill="#111111"
+        fill="#F1F5F9"
         style={{ fontFamily: 'inherit' }}
       >
         แรง {momentum}
@@ -411,7 +411,7 @@ export const FourPillarRadarSVG: React.FC<{
         textAnchor="middle"
         fontSize="12"
         fontWeight="800"
-        fill="#111111"
+        fill="#F1F5F9"
         style={{ fontFamily: 'inherit' }}
       >
         งบ {fundamental}
@@ -422,7 +422,7 @@ export const FourPillarRadarSVG: React.FC<{
         textAnchor="end"
         fontSize="12"
         fontWeight="800"
-        fill="#111111"
+        fill="#F1F5F9"
         style={{ fontFamily: 'inherit' }}
       >
         ข่าว {sentiment}
@@ -742,7 +742,7 @@ export const QuarterlyEpsChartSVG: React.FC<{
 
       <svg viewBox="0 0 380 136" className="w-full max-w-[520px] h-auto mx-auto block">
         {[30, 68, 106].map((y) => (
-          <line key={y} x1="10" y1={y} x2="370" y2={y} stroke="#EEF2F6" strokeWidth="1" />
+          <line key={y} x1="10" y1={y} x2="370" y2={y} stroke="#1E293B" strokeWidth="1" />
         ))}
 
         {valid.map((r, i) => {
@@ -771,7 +771,7 @@ export const QuarterlyEpsChartSVG: React.FC<{
                   cx={cx}
                   cy={consY}
                   r="6"
-                  fill="#FFFFFF"
+                  fill="#0D131D"
                   stroke="#94A3B8"
                   strokeWidth="2.4"
                 />
@@ -783,7 +783,7 @@ export const QuarterlyEpsChartSVG: React.FC<{
                     cy={actY}
                     r="6.5"
                     fill={actColor}
-                    stroke="#FFFFFF"
+                    stroke="#0D131D"
                     strokeWidth="2.2"
                   />
                   <text
@@ -818,7 +818,7 @@ export const QuarterlyEpsChartSVG: React.FC<{
                 textAnchor="middle"
                 fontSize="11"
                 fontWeight="800"
-                fill="#475569"
+                fill="#94A3B8"
                 style={{ fontFamily: 'inherit' }}
               >
                 {r.period}
@@ -847,7 +847,7 @@ export const DividendBarChartSVG: React.FC<{
 
   return (
     <svg viewBox="0 0 340 122" className="w-full h-auto block">
-      <line x1="8" y1="94" x2="332" y2="94" stroke="#EAEFF5" strokeWidth="1.2" />
+      <line x1="8" y1="94" x2="332" y2="94" stroke="#243044" strokeWidth="1.2" />
       {recent.map((row, idx) => {
         const h = Math.max(10, (row.amount / maxAmt) * 62);
         const x = slotW * idx + (slotW - barW) / 2;
@@ -874,7 +874,7 @@ export const DividendBarChartSVG: React.FC<{
               textAnchor="middle"
               fontSize="10.5"
               fontWeight="800"
-              fill="#111111"
+              fill="#F1F5F9"
               style={{ fontFamily: 'inherit' }}
             >
               {formatCurrency(row.amount, currency, 2, 2)}
@@ -912,7 +912,7 @@ export const InstitutionalDonutSVG: React.FC<{
   return (
     <div className="relative w-[104px] h-[104px] shrink-0 flex items-center justify-center">
       <svg width="104" height="104" viewBox="0 0 104 104" className="-rotate-90 block">
-        <circle cx="52" cy="52" r={r} fill="none" stroke="#EAEFF5" strokeWidth="10" />
+        <circle cx="52" cy="52" r={r} fill="none" stroke="#253145" strokeWidth="10" />
         <circle
           cx="52"
           cy="52"

@@ -15,6 +15,7 @@ import { SessionBadge } from './SignalScannerView';
 import { MiniSparklineSVG, RsiGaugeSVG } from './VisualWidgets';
 import { formatCurrency } from '../utils/format';
 import { getAssetLogoUrl } from '../engine/httpClient';
+import { ForexMarketZonesBar } from './ForexMarketZonesBar';
 
 interface FXTimingViewProps {
   fxMap: Partial<Record<FXCurrencyCode, FXTimingAnalysis>>;
@@ -170,6 +171,9 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* 0. LIVE 4-ZONE FOREX SESSION CLOCKS */}
+      <ForexMarketZonesBar compact />
+
       {/* 1. HEADER & 14-CURRENCY VISUAL SELECTOR GRID */}
       <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -526,7 +530,7 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                         y1={y}
                         x2={chartW - padR}
                         y2={y}
-                        stroke="#E9EEF5"
+                        stroke="#1E293B"
                         strokeWidth="1"
                       />
                     ))}
@@ -537,8 +541,8 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                       y1={chart.avg90Y}
                       x2={chartW - padR}
                       y2={chart.avg90Y}
-                      stroke="#0284C7"
-                      strokeOpacity="0.55"
+                      stroke="#38BDF8"
+                      strokeOpacity="0.6"
                       strokeWidth="1.4"
                       strokeDasharray="5 4"
                     />
@@ -546,7 +550,7 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                     <polygon points={chart.areaStr} fill="url(#fx-pro-grad)" />
                     <polyline
                       fill="none"
-                      stroke="#00C853"
+                      stroke="#5DF591"
                       strokeWidth="2.6"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -559,8 +563,8 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                         cx={chart.peakPt.x}
                         cy={chart.peakPt.y}
                         r="4.5"
-                        fill="#EB3B5A"
-                        stroke="#FFFFFF"
+                        fill="#FB7185"
+                        stroke="#0D131D"
                         strokeWidth="2"
                       />
                     )}
@@ -569,8 +573,8 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                         cx={chart.troughPt.x}
                         cy={chart.troughPt.y}
                         r="4.5"
-                        fill="#00B843"
-                        stroke="#FFFFFF"
+                        fill="#5DF591"
+                        stroke="#0D131D"
                         strokeWidth="2"
                       />
                     )}
@@ -580,15 +584,15 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                           cx={chart.lastPt.x}
                           cy={chart.lastPt.y}
                           r="9"
-                          fill="#00C853"
-                          fillOpacity="0.2"
+                          fill="#5DF591"
+                          fillOpacity="0.22"
                         />
                         <circle
                           cx={chart.lastPt.x}
                           cy={chart.lastPt.y}
                           r="4.8"
-                          fill="#00C853"
-                          stroke="#FFFFFF"
+                          fill="#5DF591"
+                          stroke="#0D131D"
                           strokeWidth="2.2"
                         />
                       </g>
@@ -601,7 +605,7 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                           y1={8}
                           x2={activePoint.x}
                           y2={chartH - 8}
-                          stroke="rgba(17,17,17,0.22)"
+                          stroke="rgba(148,163,184,0.35)"
                           strokeWidth="1.2"
                           strokeDasharray="3 3"
                         />
@@ -609,8 +613,8 @@ export const FXTimingView: React.FC<FXTimingViewProps> = ({
                           cx={activePoint.x}
                           cy={activePoint.y}
                           r="6"
-                          fill="#00C853"
-                          stroke="#FFFFFF"
+                          fill="#5DF591"
+                          stroke="#0D131D"
                           strokeWidth="2.5"
                         />
                       </g>

@@ -2,6 +2,7 @@
 
 @layer base {
   html {
+    color-scheme: dark;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     overscroll-behavior-y: none;
@@ -9,8 +10,8 @@
 
   body {
     font-family: 'Plus Jakarta Sans', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: #F6F8FB;
-    color: #111111;
+    background-color: #080C12;
+    color: #F1F5F9;
     letter-spacing: -0.01em;
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
@@ -33,11 +34,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(17, 17, 17, 0.15);
+  background: rgba(148, 163, 184, 0.25);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(17, 17, 17, 0.3);
+  background: rgba(148, 163, 184, 0.42);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -48,23 +49,196 @@
   scrollbar-width: none;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   KairoPro Obsidian Dark Terminal Theme (Preserves .kairo-news-card untouched)
+   ═══════════════════════════════════════════════════════════════════════ */
+body :where([class*="bg-[#F6F8FB]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #080C12;
+}
+
+body :where(
+  [class~="bg-white"],
+  [class~="bg-white/95"],
+  [class~="bg-white/90"],
+  [class~="bg-white/80"],
+  [class~="bg-white/60"],
+  [class*="bg-[#FCFDFE]"]
+):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #111824;
+}
+
+body :where([class~="hover:bg-white"]:hover, [class~="hover:bg-[#FCFDFE]"]:hover):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #162030;
+}
+
+body :where(
+  [class*="bg-[#FAFBFD]"],
+  [class*="bg-[#F4F6FA]"],
+  [class*="bg-[#F3F5F8]"],
+  [class*="bg-[#F1F5F9]"],
+  [class*="bg-[#F1F4F9]"],
+  [class*="bg-[#EEF2F7]"],
+  [class*="bg-[#E8EDF3]"],
+  [class*="bg-[#EAEFF5]"],
+  [class*="bg-[#E5EAF0]"]
+):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #172030;
+}
+
+body :where([class~="hover:bg-[#FAFBFD]"]:hover, [class~="hover:bg-[#EAEFF5]"]:hover, [class~="hover:bg-[#F1F5F9]"]:hover, [class~="hover:bg-[#F4F6FA]"]:hover):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #1E293B;
+}
+
+/* Semantic Status Surfaces */
+body :where([class*="bg-[#E8FBF0]"], [class*="bg-[#EEFCF3]"], [class*="bg-[#F3FCF7]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+body :where([class*="bg-[#FFF9EB]"], [class*="bg-[#FEF3C7]"], [class*="bg-[#FFFDF5]"], [class*="bg-[#FFFBF2]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+body :where([class*="bg-[#FFF0F2]"], [class*="bg-[#FFF1F3]"], [class*="bg-[#FFE4E8]"], [class*="bg-[#FFF1F2]"], [class*="bg-[#FFF6F7]"], [class*="bg-[#FFF5F5]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: rgba(244, 63, 94, 0.15);
+}
+body :where([class*="bg-[#EFF6FF]"], [class*="bg-[#EEF2FF]"], [class*="bg-[#E0F2FE]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: rgba(56, 189, 248, 0.14);
+}
+body :where([class*="bg-[#F3E8FF]"], [class*="bg-[#FAF7FF]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: rgba(168, 85, 247, 0.16);
+}
+body :where([class*="bg-[#FFF7E0]"], [class*="bg-[#FFF7ED]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: rgba(251, 146, 60, 0.15);
+}
+
+/* Borders */
+body :where(
+  [class*="border-[#EAEEF4]"],
+  [class*="border-[#EEF2F6]"],
+  [class*="border-[#E2E8F0]"],
+  [class*="border-[#E2E7EE]"],
+  [class*="border-[#E5EAF0]"],
+  [class*="border-[#E4E9F0]"],
+  [class*="border-[#F1F5F9]"],
+  [class*="border-[#F1F4F8]"],
+  [class*="border-[#DCE3EC]"],
+  [class*="border-[#CFD8E3]"],
+  [class*="border-[#CBD5E1]"]
+):not(.kairo-news-card):not(.kairo-news-card *) {
+  border-color: #232E42;
+}
+body :where([class~="border-white"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  border-color: #111824;
+}
+body :where([class*="border-[#BBF7D0]"], [class*="border-[#A7F3D0]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  border-color: rgba(93, 245, 145, 0.35);
+}
+body :where([class*="border-[#FECDD3]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  border-color: rgba(251, 113, 133, 0.38);
+}
+body :where([class*="border-[#FDE68A]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  border-color: rgba(251, 191, 36, 0.38);
+}
+body :where([class*="border-[#BFDBFE]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  border-color: rgba(56, 189, 248, 0.38);
+}
+body :where([class*="border-[#E9D5FF]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  border-color: rgba(192, 132, 252, 0.38);
+}
+body :where([class*="divide-[#F1F5F9]"] > :not(:last-child)):not(.kairo-news-card):not(.kairo-news-card *) {
+  border-color: #232E42;
+}
+
+/* Selected Dark Buttons / Pills (#111111) pop distinctly above #111824 cards */
+body :where(button.bg-\[\#111111\], a.bg-\[\#111111\], button[class*="bg-[#111111]/"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #1D283A;
+  border-color: rgba(93, 245, 145, 0.45);
+}
+body :where(section.bg-\[\#111111\], header.bg-\[\#111111\], div.bg-\[\#111111\]):not(.kairo-news-card):not(.kairo-news-card *) {
+  background-color: #0D1420;
+  border: 1px solid #263349;
+}
+
+/* Primary & Secondary Typography (use exact .bg-\[\#5DF591\] exclusion so selection:bg-[#5DF591]/35 on body never matches!) */
+body :where(
+  [class*="text-[#111111]"],
+  [class*="text-[#0F172A]"],
+  [class*="text-[#1E293B]"],
+  [class*="text-[#334155]"]
+):not(.kairo-news-card):not(.kairo-news-card *):not(.bg-\[\#5DF591\]):not(.bg-\[\#5DF591\] *) {
+  color: #F1F5F9;
+}
+body :where(
+  [class*="text-[#475569]"],
+  [class*="text-[#4D5053]"],
+  [class*="text-[#64748B]"],
+  [class*="text-[#6B7280]"],
+  [class*="text-[#7A8087]"]
+):not(.kairo-news-card):not(.kairo-news-card *):not(.bg-\[\#5DF591\]):not(.bg-\[\#5DF591\] *) {
+  color: #94A3B8;
+}
+body :where([class*="hover:text-[#111111]"]:hover):not(.kairo-news-card):not(.kairo-news-card *):not(.bg-\[\#5DF591\]) {
+  color: #FFFFFF;
+}
+
+/* Keep crisp dark ink inside bright mint pills */
+body .bg-\[\#5DF591\],
+body .bg-\[\#5DF591\] [class*="text-[#111111]"] {
+  color: #090D14;
+}
+
+/* Luminous Status Typography */
+body :where(
+  [class*="text-[#007A2D]"],
+  [class*="text-[#047857]"],
+  [class*="text-[#008531]"],
+  [class*="text-[#009939]"],
+  [class*="text-[#008A33]"],
+  [class*="text-[#00A83E]"],
+  [class*="text-[#00B843]"]
+):not(.kairo-news-card):not(.kairo-news-card *) {
+  color: #5DF591;
+}
+body :where([class*="text-[#BE123C]"], [class*="text-[#E11D48]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  color: #FB7185;
+}
+body :where([class*="text-[#92400E]"], [class*="text-[#B45309]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  color: #FBBF24;
+}
+body :where([class*="text-[#1D4ED8]"], [class*="text-[#0284C7]"], [class*="text-[#4F46E5]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  color: #38BDF8;
+}
+body :where([class*="text-[#7E22CE]"]):not(.kairo-news-card):not(.kairo-news-card *) {
+  color: #C084FC;
+}
+
+/* Preserve the News Card (.kairo-news-card) completely in its clean original bright card look */
+.kairo-news-card {
+  background-color: #FFFFFF !important;
+  border-color: #EAEEF4 !important;
+  color: #111111 !important;
+}
+
+/* Native form controls in dark mode */
+select, input, textarea {
+  color-scheme: dark;
+}
+
 /* ── Price Flash Animations ─────────────────────────── */
 @keyframes price-flash-up {
-  0%   { background-color: rgba(93, 245, 145, 0.72); color: #006B27; transform: scale(1.03); box-shadow: 0 0 12px rgba(93, 245, 145, 0.55); }
-  45%  { background-color: rgba(93, 245, 145, 0.38); transform: scale(1.01); }
+  0%   { background-color: rgba(93, 245, 145, 0.34); color: #5DF591; transform: scale(1.03); box-shadow: 0 0 14px rgba(93, 245, 145, 0.38); }
+  45%  { background-color: rgba(93, 245, 145, 0.16); transform: scale(1.01); }
   100% { background-color: transparent; transform: scale(1); box-shadow: none; }
 }
 @keyframes price-flash-down {
-  0%   { background-color: rgba(225, 29, 72, 0.32); color: #BE123C; transform: scale(1.03); box-shadow: 0 0 12px rgba(225, 29, 72, 0.28); }
-  45%  { background-color: rgba(225, 29, 72, 0.16); transform: scale(1.01); }
+  0%   { background-color: rgba(251, 113, 133, 0.32); color: #FB7185; transform: scale(1.03); box-shadow: 0 0 14px rgba(251, 113, 133, 0.35); }
+  45%  { background-color: rgba(251, 113, 133, 0.14); transform: scale(1.01); }
   100% { background-color: transparent; transform: scale(1); box-shadow: none; }
 }
 .price-flash-up {
-  animation: price-flash-up 1.15s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: price-flash-up 0.9s cubic-bezier(0.22, 1, 0.36, 1);
   border-radius: 8px;
 }
 .price-flash-down {
-  animation: price-flash-down 1.15s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: price-flash-down 0.9s cubic-bezier(0.22, 1, 0.36, 1);
   border-radius: 8px;
 }
 
@@ -74,7 +248,7 @@
   100% { background-position: 400px 0; }
 }
 .skeleton-shimmer {
-  background: linear-gradient(90deg, #F1F5F9 25%, #E8EDF3 50%, #F1F5F9 75%);
+  background: linear-gradient(90deg, #151E2D 25%, #1E293B 50%, #151E2D 75%);
   background-size: 800px 100%;
   animation: shimmer 1.4s infinite linear;
 }

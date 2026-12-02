@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('kairoDesktop', {
   downloadUpdate: () => ipcRenderer.invoke('kairo:downloadUpdate'),
   installUpdate: () => ipcRenderer.invoke('kairo:installUpdate'),
   setFeedUrl: (url) => ipcRenderer.invoke('kairo:setFeedUrl', url),
+  translateTexts: (texts) => ipcRenderer.invoke('kairo:translateTexts', texts),
   openExternal: (url) => ipcRenderer.invoke('kairo:openExternal', url),
   onUpdateStatus: (callback) => {
     if (typeof callback !== 'function') return () => {};

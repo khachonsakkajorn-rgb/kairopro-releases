@@ -66,6 +66,7 @@ export async function httpGetJson<T = any>(
 
     const res = await fetch(url, {
       method: 'GET',
+      cache: 'no-store',
       headers,
       signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(timeoutMs) : undefined,
     });
@@ -111,6 +112,7 @@ export async function httpPostJson<T = any>(
 
     const res = await fetch(url, {
       method: 'POST',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
         ...headers,
@@ -147,6 +149,7 @@ export async function httpGetText(
 
     const res = await fetch(url, {
       method: 'GET',
+      cache: 'no-store',
       headers,
       signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(timeoutMs) : undefined,
     });

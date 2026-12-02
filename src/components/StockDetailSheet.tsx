@@ -74,6 +74,7 @@ import {
   getForexPipSize,
 } from '../utils/format';
 import { apiFetch } from '../engine/apiFetch';
+import { ForexMarketZonesBar } from './ForexMarketZonesBar';
 
 interface StockDetailSheetProps {
   asset: UniverseAssetItem;
@@ -206,7 +207,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
 
   const [news, setNews] = useState<NewsArticleItem[]>([]);
   const [newsExpanded, setNewsExpanded] = useState<boolean>(false);
-  const [translateNews, setTranslateNews] = useState<boolean>(false);
+  const [translateNews, setTranslateNews] = useState<boolean>(true);
   const [translatingNews, setTranslatingNews] = useState<boolean>(false);
   const [translatedTitles, setTranslatedTitles] = useState<Record<string, string>>({});
 
@@ -278,7 +279,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       setTfCandlesMap({});
       setNews([]);
       setTranslatedTitles({});
-      setTranslateNews(false);
+      setTranslateNews(true);
       setNewsExpanded(false);
       setHolders(null);
       setCompanyProfile(null);
@@ -337,14 +338,9 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     [asset.id, tfCandlesMap]
   );
 
-  const handleToggleTranslateNews = async () => {
-    if (translateNews) {
-      setTranslateNews(false);
-      return;
-    }
-    setTranslateNews(true);
-    const untranslated = news.filter(
-      (n) => n.lang !== 'TH' && !/[\u0E00-\u0E7F]/.test(n.title) && !translatedTitles[n.id]
+  const translateHeadlineList = useCallback(async (itemsToTranslate: NewsArticleItem[]) => {
+    const untranslated = itemsToTranslate.filter(
+      (n) => n.lang !== 'TH' && !/[\u0E00-\u0E7F]/.test(n.title)
     );
     if (untranslated.length === 0) return;
 
@@ -369,6 +365,30 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     } finally {
       setTranslatingNews(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (!translateNews || news.length === 0) return;
+    const missing = news.filter(
+      (n) => n.lang !== 'TH' && !/[\u0E00-\u0E7F]/.test(n.title) && !translatedTitles[n.id]
+    );
+    if (missing.length > 0) {
+      void translateHeadlineList(missing);
+    }
+  }, [translateNews, news, translatedTitles, translateHeadlineList]);
+
+  const handleToggleTranslateNews = async () => {
+    if (translateNews) {
+      setTranslateNews(false);
+      return;
+    }
+    setTranslateNews(true);
+    const untranslated = news.filter(
+      (n) => n.lang !== 'TH' && !/[\u0E00-\u0E7F]/.test(n.title) && !translatedTitles[n.id]
+    );
+    if (untranslated.length > 0) {
+      await translateHeadlineList(untranslated);
+    }
   };
 
   // Real-time 3-second live quote polling
@@ -387,19 +407,33 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   useEffect(() => {
     setLiveExtQuote(null);
     const isUSAsset = asset.category === 'US_STOCK' || asset.category === 'US_ETF';
+    const is24HMarket =
+      asset.category === 'GOLD' || asset.category === 'FOREX' || asset.category === 'CRYPTO';
     const isActiveSession =
       asset.session === 'OPEN' ||
       asset.session === 'PRE_MARKET' ||
       asset.session === 'POST_MARKET';
-    if (!isActiveSession && !isUSAsset && asset.category !== 'GOLD' && asset.category !== 'FOREX') {
+    if (!isActiveSession && !isUSAsset && !is24HMarket) {
       return;
     }
 
     let cancelled = false;
+    let inFlight = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const intervalMs = isActiveSession || is24HMarket ? 1000 : 2000;
+
     const poll = async () => {
-      if (document.hidden) return;
+      if (cancelled) return;
+      if (inFlight || document.hidden) {
+        timerId = setTimeout(poll, intervalMs);
+        return;
+      }
+      inFlight = true;
       try {
-        const r = await apiFetch(`/api/universe/live-quote?id=${encodeURIComponent(asset.id)}`);
+        const r = await apiFetch(
+          `/api/universe/live-quote?id=${encodeURIComponent(asset.id)}&_ts=${Date.now()}`,
+          { cache: 'no-store' }
+        );
         if (r.ok && !cancelled) {
           const d = await r.json();
           setLiveExtQuote({
@@ -414,19 +448,27 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
             updatedAt: d.updatedAt ?? new Date().toISOString(),
           });
         }
-      } catch {}
+      } catch {
+        // ignore transient errors
+      } finally {
+        inFlight = false;
+        if (!cancelled) {
+          timerId = setTimeout(poll, intervalMs);
+        }
+      }
     };
-    poll();
-    const intervalMs =
-      isActiveSession || asset.category === 'GOLD' || asset.category === 'FOREX' ? 3000 : 5000;
-    const t = setInterval(poll, intervalMs);
+
+    void poll();
     const onVis = () => {
-      if (!document.hidden) poll();
+      if (!document.hidden && !inFlight) {
+        if (timerId) clearTimeout(timerId);
+        void poll();
+      }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
       cancelled = true;
-      clearInterval(t);
+      if (timerId) clearTimeout(timerId);
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [asset.id, asset.session, asset.category]);
@@ -835,6 +877,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               }}
             />
           </motion.section>
+
+          {isForex && <ForexMarketZonesBar compact />}
 
           {/* 1.5 MY PORTFOLIO POSITION CARD (AUTOMATICALLY SHOWN WHEN USER HOLDS THIS ASSET!) */}
           {liveHolding && (
@@ -2207,8 +2251,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
             </section>
           )}
 
-          {/* D. LIVE NEWS FEED CARD WITH ICON-ONLY TRANSLATE & SENTIMENT DOTS */}
-          <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-3">
+          {/* D. LIVE NEWS FEED CARD WITH ICON-ONLY TRANSLATE & SENTIMENT DOTS (KEPT UNCHANGED IN LIGHT STYLE) */}
+          <section className="kairo-news-card rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-full bg-[#E8FBF0] flex items-center justify-center text-[#009939]">

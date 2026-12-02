@@ -1,5 +1,5 @@
 export const APP_NAME = 'KairoPro';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 export const APP_COPYRIGHT = '© Mr.KAJORN';
 export const DEFAULT_GITHUB_REPO = 'khachonsakkajorn-rgb/kairopro-releases';
 export const DEFAULT_RELEASE_FEED_URL = `https://raw.githubusercontent.com/${DEFAULT_GITHUB_REPO}/main/public/version.json`;
@@ -46,6 +46,7 @@ export interface KairoDesktopBridge {
   downloadUpdate: () => Promise<{ ok: boolean; message?: string }>;
   installUpdate: () => Promise<void>;
   setFeedUrl: (url: string) => Promise<{ ok: boolean; message?: string }>;
+  translateTexts?: (texts: string[]) => Promise<string[]>;
   openExternal: (url: string) => Promise<void>;
   onUpdateStatus: (cb: (status: DesktopUpdateStatus) => void) => () => void;
 }

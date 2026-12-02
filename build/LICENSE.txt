@@ -1,16 +1,21 @@
-KairoPro Software License Agreement
-Copyright © 2026 Mr.KAJORN. All Rights Reserved.
+KairoPro Software License Agreement & Risk Notice
+Copyright (c) 2026 Mr.KAJORN. All Rights Reserved.
 
-ข้อตกลงการใช้งานซอฟต์แวร์ KairoPro
-ลิขสิทธิ์โดย Mr.KAJORN (สงวนลิขสิทธิ์ทั้งหมด)
+1. GRANT OF LICENSE
+KairoPro is licensed for personal desktop use to view real-time market
+quotes, technical charts, AI quantitative analysis, and personal
+portfolio tracking.
 
-1. การอนุญาตใช้งาน (Grant of License)
-ซอฟต์แวร์ KairoPro ได้รับอนุญาตให้ติดตั้งและใช้งานบนคอมพิวเตอร์ส่วนบุคคลสำหรับติดตามราคาตลาด วิเคราะห์กราฟทางเทคนิค และบริหารพอร์ตการลงทุนส่วนบุคคล
+2. INVESTMENT RISK DISCLAIMER
+Investing in stocks, ETFs, commodities, metals, forex, and
+cryptocurrencies involves risk of financial loss. Market prices,
+indicators, backtest statistics, and AI trade plans are provided
+strictly for informational and educational purposes only and do NOT
+constitute financial or investment advice. Always evaluate your own
+risk tolerance before making any investment decision.
 
-2. ข้อมูลตลาดและการวิเคราะห์ (Market Data & Disclaimer)
-ข้อมูลราคา กราฟ และบทวิเคราะห์ AI ในแอปพลิเคชันจัดทำขึ้นเพื่อเป็นเครื่องมือประกอบการตัดสินใจและให้ข้อมูลเท่านั้น มิใช่คำแนะนำการลงทุน ผู้ใช้งานควรพิจารณาความเสี่ยงด้วยตนเองก่อนตัดสินใจลงทุนทุกครั้ง
+3. AUTOMATIC UPDATES
+KairoPro supports built-in software updates via KairoPro Update Center
+while preserving your local portfolio and watchlist data.
 
-3. ระบบอัปเดตอัตโนมัติ (Software Updates)
-แอปพลิเคชันรองรับการตรวจสอบและติดตั้งเวอร์ชันใหม่อัตโนมัติผ่านศูนย์อัปเดต KairoPro Update Center โดยยังคงเก็บรักษาข้อมูลพอร์ตและรายการโปรดของผู้ใช้งานไว้อย่างปลอดภัย
-
-© 2026 Mr.KAJORN — KairoPro
+Copyright (c) 2026 Mr.KAJORN - KairoPro

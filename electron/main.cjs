@@ -374,6 +374,7 @@ function configureMarketCorsBypass() {
     'en.wikipedia.org',
     'th.wikipedia.org',
     'assets.parqet.com',
+    'api.binance.com',
     'github.com',
     'objects.githubusercontent.com',
     'raw.githubusercontent.com',
@@ -588,6 +589,87 @@ ipcMain.handle('kairo:openExternal', (_event, url) => {
   if (url && /^https?:\/\//i.test(url)) {
     return shell.openExternal(url);
   }
+});
+
+async function translateSingleNode(text) {
+  const clean = String(text || '').trim().slice(0, 1400);
+  if (!clean || /[\u0E00-\u0E7F]/.test(clean.slice(0, 80))) return clean;
+
+  // Primary: Google Translate GTX via Node https (zero CORS / Electron restrictions)
+  try {
+    const u1 = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=th&dt=t&q=${encodeURIComponent(clean)}`;
+    const j1 = await fetchJsonFollowRedirects(u1);
+    if (Array.isArray(j1?.[0])) {
+      const out = j1[0].map((seg) => seg?.[0] || '').join('').trim();
+      if (out && /[\u0E00-\u0E7F]/.test(out)) return out;
+    }
+  } catch {
+    // try backup endpoint
+  }
+
+  // Backup: clients5.google.com
+  try {
+    const u2 = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=th&q=${encodeURIComponent(clean)}`;
+    const j2 = await fetchJsonFollowRedirects(u2);
+    const out2 = Array.isArray(j2?.[0]) ? j2[0].map((s) => (Array.isArray(s) ? s[0] : s)).join('') : Array.isArray(j2) ? String(j2[0] || '') : '';
+    if (out2 && /[\u0E00-\u0E7F]/.test(out2)) return out2.trim();
+  } catch {
+    // fallback to original
+  }
+  return clean;
+}
+
+ipcMain.handle('kairo:translateTexts', async (_event, texts) => {
+  const list = Array.isArray(texts) ? texts.slice(0, 24).map((t) => String(t || '').trim()) : [];
+  if (list.length === 0) return [];
+
+  // Batch up to ~1,100 chars per request so Google Translate doesn't throttle 20 parallel calls
+  const out = [...list];
+  let idx = 0;
+  while (idx < list.length) {
+    const chunkIndices = [];
+    const chunkTexts = [];
+    let charBudget = 0;
+    while (idx < list.length) {
+      const t = list[idx];
+      if (!t || /[\u0E00-\u0E7F]/.test(t.slice(0, 80))) {
+        idx++;
+        continue;
+      }
+      if (chunkTexts.length > 0 && charBudget + t.length > 1050) break;
+      chunkIndices.push(idx);
+      chunkTexts.push(t);
+      charBudget += t.length + 6;
+      idx++;
+      if (chunkTexts.length >= 6) break;
+    }
+
+    if (chunkTexts.length === 0) continue;
+
+    let batchWorked = false;
+    if (chunkTexts.length > 1) {
+      try {
+        const joined = chunkTexts.join('\n|||\n');
+        const translated = await translateSingleNode(joined);
+        const parts = translated.split(/\s*\|\|\|\s*/);
+        if (parts.length === chunkTexts.length && parts.every((p) => p.trim().length > 0)) {
+          chunkIndices.forEach((origIdx, k) => {
+            out[origIdx] = parts[k].trim();
+          });
+          batchWorked = true;
+        }
+      } catch {
+        batchWorked = false;
+      }
+    }
+
+    if (!batchWorked) {
+      for (let k = 0; k < chunkIndices.length; k++) {
+        out[chunkIndices[k]] = await translateSingleNode(chunkTexts[k]);
+      }
+    }
+  }
+  return out;
 });
 
 app.whenReady().then(async () => {

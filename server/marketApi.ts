@@ -6,12 +6,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runOnDeviceAIAnalyst } from '../src/engine/aiAnalystEngine';
 import { getMineralConfig, MINERAL_COMMODITIES } from '../src/data/commodities';
+import { getForexGlobalClockSummary } from '../src/utils/forexZones';
 
 const __serverDir = path.dirname(fileURLToPath(import.meta.url));
 const PYTHON_ANALYST_SCRIPT = path.join(__serverDir, 'python_ai_analyst.py');
 const PYTHON_PORTFOLIO_SCRIPT = path.join(__serverDir, 'python_portfolio_health.py');
 
-export type AssetCategory = 'US_STOCK' | 'US_ETF' | 'TH_STOCK' | 'TH_DR' | 'GOLD' | 'FOREX';
+export type AssetCategory = 'US_STOCK' | 'US_ETF' | 'TH_STOCK' | 'TH_DR' | 'GOLD' | 'FOREX' | 'CRYPTO';
 export type SessionState = 'OPEN' | 'PRE_MARKET' | 'POST_MARKET' | 'LUNCH_BREAK' | 'CLOSED';
 export type SignalAction = 'ENTRY' | 'WAIT' | 'EXIT';
 export type SupportedFXCode =
@@ -518,7 +519,9 @@ function computeMarketClocks(
     }
   }
 
-  const goldOpen = goldSession === 'market' || !isNYWeekend;
+  const fxSummary = getForexGlobalClockSummary();
+  const goldOpen = goldSession === 'market' || fxSummary.isMarketOpen;
+  const fxOpen = goldSession === 'market' || fxSummary.isMarketOpen;
   return [
     {
       market: 'TH',
@@ -548,9 +551,9 @@ function computeMarketClocks(
       market: 'FX',
       nameThai: 'ตลาดฟอเร็กซ์ (Forex)',
       flag: '💱',
-      state: goldOpen ? 'OPEN' : 'CLOSED',
-      labelThai: goldOpen ? 'เปิดเทรดสด 24 ชม.' : 'ตลาดปิดสุดสัปดาห์',
-      detailThai: 'EUR/USD • USD/JPY • GBP/USD • USD/THB',
+      state: fxOpen ? 'OPEN' : 'CLOSED',
+      labelThai: fxSummary.activeZonesLabelThai,
+      detailThai: fxSummary.detailThai,
     },
   ];
 }
@@ -2623,21 +2626,98 @@ const SECTOR_THAI_MAP: Record<string, string> = {
 };
 
 async function translateToThai(text: string): Promise<string> {
-  if (!text || /[\u0E00-\u0E7F]/.test(text.slice(0, 80))) return text;
+  const clean = String(text || '').trim();
+  if (!clean || /[\u0E00-\u0E7F]/.test(clean.slice(0, 80))) return clean;
   try {
-    const trimmed = text.slice(0, 1200);
+    const trimmed = clean.slice(0, 1200);
     const r = await fetch(
-      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=th&dt=t&q=${encodeURIComponent(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=th&dt=t&q=${encodeURIComponent(
         trimmed
       )}`
     );
-    if (!r.ok) return text;
-    const j = (await r.json()) as any;
-    const out = (j?.[0] || []).map((seg: any) => seg?.[0] || '').join('');
-    return out || text;
+    if (r.ok) {
+      const j = (await r.json()) as any;
+      const out = (j?.[0] || []).map((seg: any) => seg?.[0] || '').join('').trim();
+      if (out) return out;
+    }
   } catch {
-    return text;
+    // fall through
   }
+  try {
+    const r2 = await fetch(
+      `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=th&q=${encodeURIComponent(
+        clean.slice(0, 1200)
+      )}`
+    );
+    if (r2.ok) {
+      const j2 = (await r2.json()) as any;
+      const out2 = Array.isArray(j2?.[0])
+        ? j2[0].map((s: any) => (Array.isArray(s) ? s[0] : s)).join('')
+        : Array.isArray(j2)
+        ? String(j2[0] || '')
+        : '';
+      if (out2) return out2.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return clean;
+}
+
+async function translateBatchToThai(texts: string[]): Promise<string[]> {
+  const cleaned = texts.map((t) => String(t || '').trim());
+  const out = [...cleaned];
+  let idx = 0;
+  while (idx < cleaned.length) {
+    const chunkIndices: number[] = [];
+    const chunkTexts: string[] = [];
+    let charBudget = 0;
+    while (idx < cleaned.length) {
+      const t = cleaned[idx];
+      if (!t || /[\u0E00-\u0E7F]/.test(t.slice(0, 80))) {
+        idx++;
+        continue;
+      }
+      const cached = newsTranslationCache.get(t);
+      if (cached) {
+        out[idx] = cached;
+        idx++;
+        continue;
+      }
+      if (chunkTexts.length > 0 && charBudget + t.length > 1050) break;
+      chunkIndices.push(idx);
+      chunkTexts.push(t);
+      charBudget += t.length + 6;
+      idx++;
+      if (chunkTexts.length >= 6) break;
+    }
+
+    if (chunkTexts.length === 0) continue;
+
+    let batchOk = false;
+    if (chunkTexts.length > 1) {
+      const joined = chunkTexts.join('\n|||\n');
+      const translated = await translateToThai(joined);
+      const parts = translated.split(/\s*\|\|\|\s*/);
+      if (parts.length === chunkTexts.length && parts.every((p) => p.trim().length > 0)) {
+        chunkIndices.forEach((origIdx, k) => {
+          const val = parts[k].trim();
+          out[origIdx] = val;
+          newsTranslationCache.set(chunkTexts[k], val);
+        });
+        batchOk = true;
+      }
+    }
+
+    if (!batchOk) {
+      for (let k = 0; k < chunkIndices.length; k++) {
+        const val = await translateToThai(chunkTexts[k]);
+        out[chunkIndices[k]] = val;
+        if (val && val !== chunkTexts[k]) newsTranslationCache.set(chunkTexts[k], val);
+      }
+    }
+  }
+  return out;
 }
 
 const THAI_WIKI_QUERY_MAP: Record<string, string> = {
@@ -4443,7 +4523,9 @@ export function marketApiPlugin(): Plugin {
               .slice(0, 45);
 
             const pulseTickers = ['OANDA:XAUUSD', 'OANDA:EURUSD', 'SET:SET', 'AMEX:SPY', 'NASDAQ:QQQ', 'FX_IDC:USDTHB'];
-            const allTickers = Array.from(new Set([...rawIds, ...pulseTickers]));
+            const fxPairTickers = Object.values(TV_FX_MAP).map((v) => v.ticker);
+            const allTickers = Array.from(new Set([...rawIds, ...pulseTickers, ...fxPairTickers]));
+            const fxUpdates: Record<string, { priceTHB: number; changePercent: number }> = {};
             const quotes: Record<
               string,
               {
@@ -4468,20 +4550,61 @@ export function marketApiPlugin(): Plugin {
               'low',
             ];
 
-            if (Date.now() > tvCooldownUntilMs && allTickers.length > 0) {
-              try {
-                const tvRes = await fetch('https://scanner.tradingview.com/global/scan', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    symbols: { tickers: allTickers },
-                    columns: LIVE_COLS,
-                  }),
-                  signal: AbortSignal.timeout(3500),
-                });
+            const cryptoIds = rawIds.filter((id) => id.startsWith('CRYPTO:') && id.endsWith('USD'));
+            const binanceMap = new Map<string, { price: number; changePercent: number; high: number; low: number }>();
+            const binanceSyms = cryptoIds
+              .map((id) => ({ id, pair: `${id.replace('CRYPTO:', '').replace(/USD$/, '')}USDT` }))
+              .filter((x) => /^[A-Z0-9]{2,12}USDT$/.test(x.pair));
 
+            const binancePromise =
+              binanceSyms.length > 0
+                ? fetch(
+                    `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(
+                      JSON.stringify(binanceSyms.slice(0, 20).map((b) => b.pair))
+                    )}`,
+                    { signal: AbortSignal.timeout(2500) }
+                  )
+                    .then((r) => (r.ok ? r.json() : null))
+                    .catch(() => null)
+                : Promise.resolve(null);
+
+            const tvPromise =
+              Date.now() > tvCooldownUntilMs && allTickers.length > 0
+                ? fetch('https://scanner.tradingview.com/global/scan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      symbols: { tickers: allTickers },
+                      columns: LIVE_COLS,
+                    }),
+                    signal: AbortSignal.timeout(3000),
+                  }).catch(() => null)
+                : Promise.resolve(null);
+
+            const [tvRes, binData] = await Promise.all([tvPromise, binancePromise]);
+
+            if (Array.isArray(binData)) {
+              for (const row of binData) {
+                const sym = String(row?.symbol || '');
+                const lp = parseFloat(row?.lastPrice);
+                const cp = parseFloat(row?.priceChangePercent);
+                const hp = parseFloat(row?.highPrice);
+                const lwp = parseFloat(row?.lowPrice);
+                if (sym && Number.isFinite(lp) && lp > 0) {
+                  binanceMap.set(sym, {
+                    price: lp,
+                    changePercent: Number.isFinite(cp) ? cp : 0,
+                    high: Number.isFinite(hp) ? hp : lp,
+                    low: Number.isFinite(lwp) ? lwp : lp,
+                  });
+                }
+              }
+            }
+
+            if (tvRes) {
+              try {
                 if (tvRes.status === 429) {
-                  tvCooldownUntilMs = Date.now() + 65_000;
+                  tvCooldownUntilMs = Date.now() + 30_000;
                 } else if (tvRes.ok) {
                   const tvJson = (await tvRes.json()) as any;
                   const tvMap = new Map<string, any[]>();
@@ -4490,10 +4613,33 @@ export function marketApiPlugin(): Plugin {
                   }
 
                   for (const id of rawIds) {
-                    const d = tvMap.get(id);
                     const item = universeById.get(id);
-                    if (!d || !item) continue;
+                    if (!item) continue;
                     const dec = item.priceDecimals ?? 2;
+                    const bKey = id.startsWith('CRYPTO:')
+                      ? `${id.replace('CRYPTO:', '').replace(/USD$/, '')}USDT`
+                      : '';
+                    const bTick = bKey ? binanceMap.get(bKey) : undefined;
+                    if (bTick) {
+                      const bDec = bTick.price >= 100 ? 2 : bTick.price >= 1 ? 3 : bTick.price >= 0.01 ? 4 : 6;
+                      item.price = Number(bTick.price.toFixed(bDec));
+                      item.changePercent = Number(bTick.changePercent.toFixed(2));
+                      item.dayHigh = Number(bTick.high.toFixed(bDec));
+                      item.dayLow = Number(bTick.low.toFixed(bDec));
+                      quotes[id] = {
+                        price: item.price,
+                        changePercent: item.changePercent,
+                        extPrice: null,
+                        extChangePercent: null,
+                        extLabel: null,
+                        dayHigh: item.dayHigh,
+                        dayLow: item.dayLow,
+                      };
+                      continue;
+                    }
+
+                    const d = tvMap.get(id);
+                    if (!d) continue;
                     const c = typeof d[0] === 'number' && d[0] > 0 ? Number(d[0].toFixed(dec)) : item.price;
                     const chg = typeof d[1] === 'number' ? Number(d[1].toFixed(2)) : item.changePercent;
                     const preP = typeof d[2] === 'number' && d[2] > 0 ? Number(d[2].toFixed(dec)) : null;
@@ -4543,6 +4689,20 @@ export function marketApiPlugin(): Plugin {
                       dayHigh: hi,
                       dayLow: lo,
                     };
+                  }
+
+                  for (const code of FX_CODES) {
+                    const cfg = TV_FX_MAP[code];
+                    const fxD = tvMap.get(cfg.ticker);
+                    if (fxD && typeof fxD[0] === 'number' && fxD[0] > 0) {
+                      const rate = Number((fxD[0] * cfg.unit).toFixed(4));
+                      const chg = Number((fxD[1] ?? 0).toFixed(2));
+                      fxUpdates[code] = { priceTHB: rate, changePercent: chg };
+                      if (liveFXMap?.[code]) {
+                        liveFXMap[code].priceTHB = rate;
+                        liveFXMap[code].changePercent = chg;
+                      }
+                    }
                   }
 
                   // Also update live Market Pulse (SET, SPY, QQQ, Gold, EUR/USD, USD/THB)
@@ -4600,10 +4760,6 @@ export function marketApiPlugin(): Plugin {
                       price: `฿${usdD[0].toFixed(2)}`,
                       changePercent: Number((usdD[1] ?? 0).toFixed(2)),
                     });
-                    if (liveFXMap?.USD) {
-                      liveFXMap.USD.priceTHB = Number(usdD[0].toFixed(4));
-                      liveFXMap.USD.changePercent = Number((usdD[1] ?? 0).toFixed(2));
-                    }
                   }
                   if (nextPulse.length > 0) {
                     liveMarketPulse = nextPulse;
@@ -4611,6 +4767,28 @@ export function marketApiPlugin(): Plugin {
                 }
               } catch {
                 // fallback to cached RAM items below
+              }
+            }
+
+            // Patch any Binance Crypto quotes even if TradingView didn't run
+            for (const id of rawIds) {
+              if (!quotes[id] && id.startsWith('CRYPTO:')) {
+                const item = universeById.get(id);
+                const bTick = binanceMap.get(`${id.replace('CRYPTO:', '').replace(/USD$/, '')}USDT`);
+                if (item && bTick) {
+                  const bDec = bTick.price >= 100 ? 2 : bTick.price >= 1 ? 3 : bTick.price >= 0.01 ? 4 : 6;
+                  item.price = Number(bTick.price.toFixed(bDec));
+                  item.changePercent = Number(bTick.changePercent.toFixed(2));
+                  quotes[id] = {
+                    price: item.price,
+                    changePercent: item.changePercent,
+                    extPrice: null,
+                    extChangePercent: null,
+                    extLabel: null,
+                    dayHigh: Number(bTick.high.toFixed(bDec)),
+                    dayLow: Number(bTick.low.toFixed(bDec)),
+                  };
+                }
               }
             }
 
@@ -4632,11 +4810,14 @@ export function marketApiPlugin(): Plugin {
               }
             }
 
+            marketClocks = computeMarketClocks();
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.end(
               JSON.stringify({
                 quotes,
+                fxUpdates,
+                clocks: marketClocks,
                 marketPulse: liveMarketPulse,
                 updatedAt: new Date().toISOString(),
               })
@@ -4680,10 +4861,36 @@ export function marketApiPlugin(): Plugin {
 
             const isUSAsset = item.category === 'US_STOCK' || item.category === 'US_ETF';
 
+            if (item.category === 'CRYPTO') {
+              try {
+                const bSym = `${item.symbol.replace(/USD$/i, '')}USDT`;
+                const bRes = await fetch(
+                  `https://api.binance.com/api/v3/ticker/24hr?symbol=${encodeURIComponent(bSym)}`,
+                  { signal: AbortSignal.timeout(2200) }
+                );
+                if (bRes.ok) {
+                  const bJson = (await bRes.json()) as any;
+                  const lp = parseFloat(bJson?.lastPrice);
+                  const cp = parseFloat(bJson?.priceChangePercent);
+                  const hp = parseFloat(bJson?.highPrice);
+                  const lwp = parseFloat(bJson?.lowPrice);
+                  if (Number.isFinite(lp) && lp > 0) {
+                    livePrice = Number(lp.toFixed(pxDec));
+                    if (Number.isFinite(cp)) liveChangePct = Number(cp.toFixed(2));
+                    if (Number.isFinite(hp)) dayHigh = Number(hp.toFixed(pxDec));
+                    if (Number.isFinite(lwp)) dayLow = Number(lwp.toFixed(pxDec));
+                    gotTvQuote = true;
+                  }
+                }
+              } catch {
+                // fallback to TV/Yahoo
+              }
+            }
+
             // 1) Fetch TradingView real-time tick (fast ~250ms, exact spot price for Gold/SET/US)
             //    and Yahoo Finance 1m chart (for US overnight fulldayPrice & backup) in parallel
             const tvPromise =
-              Date.now() > tvCooldownUntilMs
+              !gotTvQuote && Date.now() > tvCooldownUntilMs
                 ? fetch('https://scanner.tradingview.com/global/scan', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -4705,7 +4912,7 @@ export function marketApiPlugin(): Plugin {
                 : Promise.resolve(null);
 
             const yahooPromise =
-              isUSAsset || Date.now() <= tvCooldownUntilMs
+              !gotTvQuote && (isUSAsset || Date.now() <= tvCooldownUntilMs)
                 ? fetch(
                     `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
                       ySym
@@ -5018,25 +5225,9 @@ export function marketApiPlugin(): Plugin {
           if (pathname === '/api/universe/translate' && req.method === 'POST') {
             const body = await readJsonBody(req);
             const texts: string[] = Array.isArray(body?.texts)
-              ? body.texts.slice(0, 20).map((t: any) => String(t || ''))
+              ? body.texts.slice(0, 24).map((t: any) => String(t || ''))
               : [];
-            const translations = await Promise.all(
-              texts.map(async (txt) => {
-                const clean = txt.trim();
-                if (!clean || /[\u0E00-\u0E7F]/.test(clean.slice(0, 80))) return clean;
-                const hit = newsTranslationCache.get(clean);
-                if (hit) return hit;
-                const th = await translateToThai(clean);
-                if (th && th !== clean) {
-                  newsTranslationCache.set(clean, th);
-                  if (newsTranslationCache.size > 500) {
-                    const oldest = newsTranslationCache.keys().next().value;
-                    if (oldest) newsTranslationCache.delete(oldest);
-                  }
-                }
-                return th || clean;
-              })
-            );
+            const translations = await translateBatchToThai(texts);
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.end(JSON.stringify({ translations }));

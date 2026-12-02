@@ -43,6 +43,7 @@ import {
 } from '../utils/format';
 import { apiFetch } from '../engine/apiFetch';
 import { getAssetLogoUrl } from '../engine/httpClient';
+import { ForexMarketZonesBar } from './ForexMarketZonesBar';
 
 export const AssetLogoAvatar: React.FC<{
   asset: UniverseAssetItem;
@@ -579,29 +580,32 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
           })}
         </div>
 
-        {/* Forex Sub-Groups (when FOREX active) */}
+        {/* Forex Market Zones + Sub-Groups (when FOREX active) */}
         {categoryFilter === 'FOREX' && (
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-[#F1F5F9]">
-            {[
-              { id: 'ALL', label: 'ทุกคู่เงิน' },
-              { id: 'FX_MAJOR', label: 'คู่หลัก (Majors)' },
-              { id: 'FX_THB', label: 'คู่เงินบาท (THB)' },
-              { id: 'FX_CROSS', label: 'คู่รอง (Crosses)' },
-              { id: 'FX_EXOTIC', label: 'เอเชีย & อื่นๆ' },
-            ].map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => onSectorChange(s.id as SectorFilter)}
-                className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
-                  sectorFilter === s.id
-                    ? 'bg-[#5DF591] text-[#111111]'
-                    : 'bg-[#FAFBFD] border border-[#E4E9F0] text-[#475569] hover:border-[#111111]/40'
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
+          <div className="space-y-3 pt-1 border-t border-[#F1F5F9]">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {[
+                { id: 'ALL', label: 'ทุกคู่เงิน' },
+                { id: 'FX_MAJOR', label: 'คู่หลัก (Majors)' },
+                { id: 'FX_THB', label: 'คู่เงินบาท (THB)' },
+                { id: 'FX_CROSS', label: 'คู่รอง (Crosses)' },
+                { id: 'FX_EXOTIC', label: 'เอเชีย & อื่นๆ' },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => onSectorChange(s.id as SectorFilter)}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
+                    sectorFilter === s.id
+                      ? 'bg-[#5DF591] text-[#111111]'
+                      : 'bg-[#FAFBFD] border border-[#E4E9F0] text-[#475569] hover:border-[#111111]/40'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <ForexMarketZonesBar compact />
           </div>
         )}
 

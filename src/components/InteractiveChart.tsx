@@ -361,7 +361,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               y1={g.y}
               x2={boxWidth - padRight}
               y2={g.y}
-              stroke="#E9EEF5"
+              stroke="#1E293B"
               strokeWidth="1"
             />
           ))}
@@ -464,8 +464,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               cx={chartData.peakPt.x}
               cy={chartData.peakPt.y}
               r="4.5"
-              fill="#00B843"
-              stroke="#FFFFFF"
+              fill="#00C853"
+              stroke="#0D131D"
               strokeWidth="2"
             />
           )}
@@ -474,8 +474,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               cx={chartData.troughPt.x}
               cy={chartData.troughPt.y}
               r="4.5"
-              fill="#EB3B5A"
-              stroke="#FFFFFF"
+              fill="#FB7185"
+              stroke="#0D131D"
               strokeWidth="2"
             />
           )}
@@ -488,14 +488,14 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                 cy={chartData.lastPt.y}
                 r="9"
                 fill={strokeColor}
-                fillOpacity="0.2"
+                fillOpacity="0.22"
               />
               <circle
                 cx={chartData.lastPt.x}
                 cy={chartData.lastPt.y}
                 r="4.8"
                 fill={strokeColor}
-                stroke="#FFFFFF"
+                stroke="#0D131D"
                 strokeWidth="2.2"
               />
             </g>
@@ -509,7 +509,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                 y1={8}
                 x2={activePoint.x}
                 y2={chartH - 8}
-                stroke="rgba(17,17,17,0.22)"
+                stroke="rgba(148,163,184,0.35)"
                 strokeWidth="1.2"
                 strokeDasharray="3 3"
               />
@@ -518,7 +518,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
                 cy={activePoint.y}
                 r="6"
                 fill={strokeColor}
-                stroke="#FFFFFF"
+                stroke="#0D131D"
                 strokeWidth="2.5"
               />
             </g>
