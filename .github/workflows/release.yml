@@ -10,8 +10,31 @@ permissions:
   contents: write
 
 jobs:
+  prepare-release:
+    name: Prepare Single Release & Upload version.json
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create Release & Attach version.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" public/version.json \
+              --title "KairoPro $TAG_NAME" \
+              --notes "KairoPro Desktop Release $TAG_NAME (Windows .exe & macOS .dmg) — © Mr.KAJORN"
+          else
+            gh release upload "$TAG_NAME" public/version.json --clobber
+          fi
+
   build-windows:
     name: Build Windows Installer (.exe)
+    needs: prepare-release
+    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -36,6 +59,8 @@ jobs:
 
   build-macos:
     name: Build macOS Installer (.dmg + .zip)
+    needs: prepare-release
+    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -57,18 +82,3 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx electron-builder --mac --config electron-builder.json --publish always
-
-  upload-version-manifest:
-    name: Upload version.json manifest to Release
-    needs: [build-windows, build-macos]
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Attach public/version.json to GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
-        run: gh release upload "$TAG_NAME" public/version.json --clobber
