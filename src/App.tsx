@@ -52,6 +52,10 @@ import {
 import { AppUpdateModal } from './components/AppUpdateModal';
 import { AppSettingsModal } from './components/AppSettingsModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import {
+  StartupSplashScreen,
+  type StartupChecklistState,
+} from './components/StartupSplashScreen';
 import { formatAssetPrice, formatAssetSymbol, formatPercent } from './utils/format';
 import { apiFetch } from './engine/apiFetch';
 import {
@@ -222,13 +226,65 @@ export const App: React.FC = () => {
   tradesRef.current = trades;
   const [liveAssetMap, setLiveAssetMap] = useState<Record<string, UniverseAssetItem>>({});
 
+  // Startup Readiness Gate (real step-by-step initialization before entering app)
+  const [startupChecks, setStartupChecks] = useState<StartupChecklistState>({
+    prefsReady: false,
+    tradesReady: false,
+    fxReady: false,
+    universeReady: false,
+    fontsReady: false,
+  });
+  const [bootScreenDismissed, setBootScreenDismissed] = useState<boolean>(false);
+  const [slowNetworkBoot, setSlowNetworkBoot] = useState<boolean>(false);
+
+  const allStartupReady =
+    startupChecks.prefsReady &&
+    startupChecks.tradesReady &&
+    startupChecks.fxReady &&
+    startupChecks.universeReady &&
+    startupChecks.fontsReady;
+
+  useEffect(() => {
+    let active = true;
+    const finishFonts = () => {
+      if (active) setStartupChecks((s) => (s.fontsReady ? s : { ...s, fontsReady: true }));
+    };
+    const fontTimeout = setTimeout(finishFonts, 1100);
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(finishFonts).catch(finishFonts);
+    } else {
+      finishFonts();
+    }
+    const slowTimer = setTimeout(() => {
+      if (active) setSlowNetworkBoot(true);
+    }, 5500);
+    const hardSafetyTimer = setTimeout(() => {
+      if (active) setBootScreenDismissed(true);
+    }, 15000);
+    return () => {
+      active = false;
+      clearTimeout(fontTimeout);
+      clearTimeout(slowTimer);
+      clearTimeout(hardSafetyTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!allStartupReady || bootScreenDismissed) return;
+    const t = setTimeout(() => setBootScreenDismissed(true), 420);
+    return () => clearTimeout(t);
+  }, [allStartupReady, bootScreenDismissed]);
+
   useEffect(() => {
     apiFetch('/api/portfolio/trades')
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
         if (Array.isArray(json?.trades)) setTrades(json.trades);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setStartupChecks((s) => (s.tradesReady ? s : { ...s, tradesReady: true }));
+      });
   }, []);
 
   // Track previous signal actions on watchlist to detect newly-entered Buy Zones!
@@ -274,6 +330,9 @@ export const App: React.FC = () => {
       })
       .catch(() => {
         prefsHydratedRef.current = true;
+      })
+      .finally(() => {
+        if (active) setStartupChecks((s) => (s.prefsReady ? s : { ...s, prefsReady: true }));
       });
     return () => {
       active = false;
@@ -633,6 +692,16 @@ export const App: React.FC = () => {
         // Evaluate real-time alerts
         evaluateAlerts(json.trackedItems || {}, activeFxMap);
 
+        setStartupChecks((s) =>
+          s.fxReady && s.universeReady
+            ? s
+            : {
+                ...s,
+                fxReady: s.fxReady || Boolean(json.fxCurrencies) || (json.clocks?.length ?? 0) > 0,
+                universeReady: true,
+              }
+        );
+
         setLastUpdated(
           new Date().toLocaleTimeString('th-TH', {
             hour: '2-digit',
@@ -647,6 +716,9 @@ export const App: React.FC = () => {
       } finally {
         if (!controller.signal.aborted) {
           setLoadingMarket(false);
+          setStartupChecks((s) =>
+            s.fxReady && s.universeReady ? s : { ...s, fxReady: true, universeReady: true }
+          );
         }
       }
     },
@@ -2249,6 +2321,19 @@ export const App: React.FC = () => {
         }}
         onOpenUpdateModal={() => setShowUpdateModal(true)}
       />
+
+      {/* Initial Startup Readiness Splash Screen */}
+      <AnimatePresence>
+        {!bootScreenDismissed && (
+          <StartupSplashScreen
+            checks={startupChecks}
+            assetCount={categoryTotals.ALL || items.length}
+            allReady={allStartupReady}
+            slowNetwork={slowNetworkBoot}
+            onEnterAnyway={() => setBootScreenDismissed(true)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };
