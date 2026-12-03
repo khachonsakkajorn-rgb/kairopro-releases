@@ -504,14 +504,16 @@ export function analyzeFXTiming(
   const max90d = fmt(closes90.length ? Math.max(...closes90) : rate * 1.03);
 
   const countCheaper1y = closes.filter((v) => v < rate).length;
-  const percentile1y = closes.length
-    ? Math.round((countCheaper1y / closes.length) * 100)
-    : 50;
+  const percentile1y =
+    closes.length > 2 && min1y !== max1y
+      ? Math.round((countCheaper1y / closes.length) * 100)
+      : 50;
 
   const countCheaper90d = closes90.filter((v) => v < rate).length;
-  const percentile90d = closes90.length
-    ? Math.round((countCheaper90d / closes90.length) * 100)
-    : 50;
+  const percentile90d =
+    closes90.length > 2 && min90d !== max90d
+      ? Math.round((countCheaper90d / closes90.length) * 100)
+      : 50;
 
   const blendedPercentile = Math.round(percentile90d * 0.55 + percentile1y * 0.45);
 

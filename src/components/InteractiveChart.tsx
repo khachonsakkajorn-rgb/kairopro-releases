@@ -12,8 +12,15 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import { RawCandle, Timeframe, TimeframeTradePlan, UniverseAssetItem } from '../types';
+import {
+  AIAnalysisReport,
+  RawCandle,
+  Timeframe,
+  TimeframeTradePlan,
+  UniverseAssetItem,
+} from '../types';
 import type { LockedAIPlanRecord, LockedPlanLiveStatus } from '../engine/aiPlanLockStore';
+import { isLeveragedFxInstrument } from '../engine/forexAiEngine';
 import { calcEMASeries } from '../utils/technicalAnalysis';
 import { formatAssetPrice, formatPercent, getAssetPriceDecimals } from '../utils/format';
 
@@ -50,6 +57,7 @@ interface InteractiveChartProps {
   onLoadMoreHistory?: (oldestTimeSec: number) => void;
   timeframe: Timeframe;
   activePlan?: TimeframeTradePlan;
+  aiReport?: AIAnalysisReport | null;
   lockedPlanRecord?: LockedAIPlanRecord | null;
   planLiveStatus?: LockedPlanLiveStatus;
   planStatusLabel?: string;
@@ -58,7 +66,7 @@ interface InteractiveChartProps {
   onHoverPrice?: (price: number | null, label: string | null) => void;
 }
 
-const TIMEFRAMES: { id: Timeframe; label: string }[] = [
+const EQUITY_TIMEFRAMES: { id: Timeframe; label: string }[] = [
   { id: '1D', label: '1D' },
   { id: '5D', label: '5D' },
   { id: '1M', label: '1M' },
@@ -70,6 +78,15 @@ const TIMEFRAMES: { id: Timeframe; label: string }[] = [
   { id: '5Y', label: '5Y' },
   { id: '10Y', label: '10Y' },
   { id: 'MAX', label: 'MAX' },
+];
+
+const FOREX_TIMEFRAMES: { id: Timeframe; label: string }[] = [
+  { id: 'M15', label: 'M15' },
+  { id: 'H1', label: 'H1' },
+  { id: 'H4', label: 'H4' },
+  { id: 'D1', label: 'D1' },
+  { id: 'W1', label: 'W1' },
+  { id: 'MN', label: 'MN' },
 ];
 
 function calcBollingerSeries(closes: number[], period = 20, mult = 2) {
@@ -128,12 +145,20 @@ class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
   private _highPrice: number;
   private _isDark: boolean;
   private _label: string;
+  private _tone: 'YELLOW' | 'DEMAND' | 'SUPPLY' | 'OB' | 'FVG';
 
-  constructor(lowPrice: number, highPrice: number, isDark: boolean, label = 'โซนเข้าซื้อ') {
+  constructor(
+    lowPrice: number,
+    highPrice: number,
+    isDark: boolean,
+    label = 'โซนเข้าซื้อ',
+    tone: 'YELLOW' | 'DEMAND' | 'SUPPLY' | 'OB' | 'FVG' = 'YELLOW'
+  ) {
     this._lowPrice = Math.min(lowPrice, highPrice);
     this._highPrice = Math.max(lowPrice, highPrice);
     this._isDark = isDark;
     this._label = label;
+    this._tone = tone;
   }
 
   attached(param: SeriesAttachedParameter<Time>) {
@@ -146,6 +171,52 @@ class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
 
   paneViews(): readonly IPrimitivePaneView[] {
     const self = this;
+    const palette =
+      self._tone === 'DEMAND'
+        ? {
+            fillDark: 'rgba(16, 185, 129, 0.10)',
+            fillLight: 'rgba(16, 185, 129, 0.13)',
+            strokeDark: 'rgba(16, 185, 129, 0.35)',
+            strokeLight: 'rgba(5, 150, 105, 0.35)',
+            textDark: 'rgba(52, 211, 153, 0.90)',
+            textLight: '#047857',
+          }
+        : self._tone === 'SUPPLY'
+        ? {
+            fillDark: 'rgba(244, 63, 94, 0.10)',
+            fillLight: 'rgba(244, 63, 94, 0.12)',
+            strokeDark: 'rgba(244, 63, 94, 0.35)',
+            strokeLight: 'rgba(225, 29, 72, 0.35)',
+            textDark: 'rgba(251, 113, 133, 0.90)',
+            textLight: '#BE123C',
+          }
+        : self._tone === 'OB'
+        ? {
+            fillDark: 'rgba(99, 102, 241, 0.11)',
+            fillLight: 'rgba(99, 102, 241, 0.12)',
+            strokeDark: 'rgba(129, 140, 248, 0.42)',
+            strokeLight: 'rgba(79, 70, 229, 0.42)',
+            textDark: 'rgba(165, 180, 252, 0.95)',
+            textLight: '#4338CA',
+          }
+        : self._tone === 'FVG'
+        ? {
+            fillDark: 'rgba(168, 85, 247, 0.10)',
+            fillLight: 'rgba(168, 85, 247, 0.10)',
+            strokeDark: 'rgba(192, 132, 252, 0.38)',
+            strokeLight: 'rgba(126, 34, 206, 0.35)',
+            textDark: 'rgba(216, 180, 254, 0.92)',
+            textLight: '#7E22CE',
+          }
+        : {
+            fillDark: 'rgba(250, 204, 21, 0.14)',
+            fillLight: 'rgba(250, 204, 21, 0.21)',
+            strokeDark: 'rgba(250, 204, 21, 0.48)',
+            strokeLight: 'rgba(202, 138, 4, 0.50)',
+            textDark: 'rgba(253, 224, 71, 0.92)',
+            textLight: '#A16207',
+          };
+
     const renderer: IPrimitivePaneRenderer = {
       draw(target) {
         if (!self._series) return;
@@ -159,14 +230,10 @@ class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
           if (top + height < 0 || top > mediaSize.height) return;
 
           context.save();
-          context.fillStyle = self._isDark
-            ? 'rgba(250, 204, 21, 0.11)'
-            : 'rgba(250, 204, 21, 0.17)';
+          context.fillStyle = self._isDark ? palette.fillDark : palette.fillLight;
           context.fillRect(0, top, mediaSize.width, height);
 
-          context.strokeStyle = self._isDark
-            ? 'rgba(250, 204, 21, 0.38)'
-            : 'rgba(217, 119, 6, 0.42)';
+          context.strokeStyle = self._isDark ? palette.strokeDark : palette.strokeLight;
           context.lineWidth = 1;
           context.setLineDash([4, 4]);
           context.beginPath();
@@ -176,11 +243,12 @@ class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
           context.lineTo(mediaSize.width, top + height);
           context.stroke();
 
-          if (height >= 16) {
+          if (height >= 14) {
             context.setLineDash([]);
             context.font = '700 10px "Noto Sans Thai", system-ui, sans-serif';
-            context.fillStyle = self._isDark ? 'rgba(253, 224, 71, 0.85)' : '#B45309';
-            context.fillText(self._label, 10, top + Math.min(height - 4, 14));
+            context.fillStyle = self._isDark ? palette.textDark : palette.textLight;
+            const xOffset = self._tone === 'YELLOW' ? 10 : Math.max(10, mediaSize.width - 150);
+            context.fillText(self._label, xOffset, top + Math.min(height - 3, 13));
           }
           context.restore();
         });
@@ -196,21 +264,59 @@ class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
+interface MagicSmcZones {
+  structureTag: string;
+  demandZone: [number, number] | null;
+  supplyZone: [number, number] | null;
+  orderBlock: { dir: 'BULL' | 'BEAR'; band: [number, number] } | null;
+  fvgZone: [number, number] | null;
+}
+
+interface MagicFibLevels {
+  impulseDirection: 'UP' | 'DOWN';
+  swingHigh: number;
+  swingLow: number;
+  fib382: number;
+  fib500: number;
+  fib618: number;
+  ext1272: number;
+}
+
 interface MagicOverlayData {
   resistanceRay: LineData<Time>[];
   supportRay: LineData<Time>[];
   resistanceLevel: number | null;
   supportLevel: number | null;
+  fibs: MagicFibLevels | null;
+  smc: MagicSmcZones;
   markers: SeriesMarker<Time>[];
+  detectedPatternThai: string;
+  happeningNowThai: string;
+  reversalCount: number;
 }
 
-function computeMagicOverlays(bars: RawCandle[]): MagicOverlayData {
+function computeMagicOverlays(
+  bars: RawCandle[],
+  activePlan?: TimeframeTradePlan,
+  aiReport?: AIAnalysisReport | null
+): MagicOverlayData {
   const empty: MagicOverlayData = {
     resistanceRay: [],
     supportRay: [],
     resistanceLevel: null,
     supportLevel: null,
+    fibs: null,
+    smc: {
+      structureTag: 'RANGE',
+      demandZone: null,
+      supplyZone: null,
+      orderBlock: null,
+      fvgZone: null,
+    },
     markers: [],
+    detectedPatternThai: 'กำลังรอสร้างโครงสร้างราคา',
+    happeningNowThai: 'รอแท่งเทียนเพียงพอสำหรับอ่านแนวโน้มและสวิง',
+    reversalCount: 0,
   };
   if (bars.length < 14) return empty;
 
@@ -233,8 +339,20 @@ function computeMagicOverlays(bars: RawCandle[]): MagicOverlayData {
   }
 
   const lastIdx = n - 1;
-  const periodHigh = Math.max(...bars.map((b) => b.high));
-  const periodLow = Math.min(...bars.map((b) => b.low));
+  let periodHigh = -Infinity;
+  let periodLow = Infinity;
+  let hiBarIdx = 0;
+  let loBarIdx = 0;
+  for (let i = 0; i < n; i++) {
+    if (bars[i].high > periodHigh) {
+      periodHigh = bars[i].high;
+      hiBarIdx = i;
+    }
+    if (bars[i].low < periodLow) {
+      periodLow = bars[i].low;
+      loBarIdx = i;
+    }
+  }
   const span = Math.max(1e-9, periodHigh - periodLow);
 
   const buildRay = (p1: number, p2: number, useHigh: boolean): LineData<Time>[] => {
@@ -294,39 +412,192 @@ function computeMagicOverlays(bars: RawCandle[]): MagicOverlayData {
   const resistanceLevel = aboveHighs[0] ?? (periodHigh > lastPrice * 1.003 ? periodHigh : null);
   const supportLevel = belowLows[0] ?? (periodLow < lastPrice * 0.997 ? periodLow : null);
 
-  const rawMarkers: { time: number; marker: SeriesMarker<Time> }[] = [];
+  // Full Fibonacci Retracement & Extension (use Forex AI plan Fibs if available, else exact visible Impulse Swing)
+  const fxFib = activePlan?.fxSignals?.fibLevels;
+  const impulseUp = loBarIdx < hiBarIdx;
+  const fibs: MagicFibLevels = fxFib
+    ? {
+        impulseDirection: activePlan?.direction === 'SHORT' ? 'DOWN' : 'UP',
+        swingHigh: periodHigh,
+        swingLow: periodLow,
+        fib382: fxFib.fib382,
+        fib500: fxFib.fib500,
+        fib618: fxFib.fib618,
+        ext1272: fxFib.ext1272,
+      }
+    : {
+        impulseDirection: impulseUp ? 'UP' : 'DOWN',
+        swingHigh: periodHigh,
+        swingLow: periodLow,
+        fib382: impulseUp ? periodHigh - span * 0.382 : periodLow + span * 0.382,
+        fib500: impulseUp ? periodHigh - span * 0.5 : periodLow + span * 0.5,
+        fib618: impulseUp ? periodHigh - span * 0.618 : periodLow + span * 0.618,
+        ext1272: impulseUp ? periodLow + span * 1.272 : periodHigh - span * 1.272,
+      };
+
+  // Build rich, non-overlapping annotated markers: High, Low, and Genuine Reversal Turns
+  const markerByTime = new Map<number, SeriesMarker<Time>>();
+  const putMarker = (timeSec: number, marker: SeriesMarker<Time>) => {
+    if (!markerByTime.has(timeSec)) markerByTime.set(timeSec, marker);
+  };
+
+  putMarker(bars[hiBarIdx].time, {
+    time: bars[hiBarIdx].time as UTCTimestamp,
+    position: 'aboveBar',
+    color: '#F43F5E',
+    shape: 'arrowDown',
+    text: 'ยอด High',
+  });
+  putMarker(bars[loBarIdx].time, {
+    time: bars[loBarIdx].time as UTCTimestamp,
+    position: 'belowBar',
+    color: '#00C853',
+    shape: 'arrowUp',
+    text: 'ฐาน Low',
+  });
+
+  // Detect authentic Reversal Points on Pivot Highs/Lows & Rejection Wicks
+  let reversalCount = 0;
   for (const idx of pivotHighs.slice(-2)) {
-    rawMarkers.push({
-      time: bars[idx].time,
-      marker: {
-        time: bars[idx].time as UTCTimestamp,
-        position: 'aboveBar',
-        color: '#F43F5E',
-        shape: 'arrowDown',
-        text: 'สูง',
-      },
+    if (idx === hiBarIdx) continue;
+    putMarker(bars[idx].time, {
+      time: bars[idx].time as UTCTimestamp,
+      position: 'aboveBar',
+      color: '#FB7185',
+      shape: 'circle',
+      text: 'กลับตัวลง ↻',
     });
+    reversalCount++;
   }
   for (const idx of pivotLows.slice(-2)) {
-    rawMarkers.push({
-      time: bars[idx].time,
-      marker: {
-        time: bars[idx].time as UTCTimestamp,
-        position: 'belowBar',
-        color: '#00C853',
-        shape: 'arrowUp',
-        text: 'ต่ำ',
-      },
+    if (idx === loBarIdx) continue;
+    putMarker(bars[idx].time, {
+      time: bars[idx].time as UTCTimestamp,
+      position: 'belowBar',
+      color: '#10B981',
+      shape: 'circle',
+      text: 'กลับตัวขึ้น ↻',
     });
+    reversalCount++;
   }
-  rawMarkers.sort((a, b) => a.time - b.time);
+
+  // Recent sweep/rejection turn near live bars if not already marked
+  for (let i = Math.max(3, n - 12); i < n - 1; i++) {
+    const c = bars[i];
+    const r = Math.max(c.high - c.low, 1e-9);
+    const upWick = c.high - Math.max(c.open, c.close);
+    const loWick = Math.min(c.open, c.close) - c.low;
+    if (loWick / r >= 0.52 && c.close > c.open && reversalCount < 4) {
+      putMarker(c.time, {
+        time: c.time as UTCTimestamp,
+        position: 'belowBar',
+        color: '#0EA5E9',
+        shape: 'arrowUp',
+        text: 'ดีดกลับ ↻',
+      });
+      reversalCount++;
+    } else if (upWick / r >= 0.52 && c.close < c.open && reversalCount < 4) {
+      putMarker(c.time, {
+        time: c.time as UTCTimestamp,
+        position: 'aboveBar',
+        color: '#F59E0B',
+        shape: 'arrowDown',
+        text: 'โดนกดลง ↻',
+      });
+      reversalCount++;
+    }
+  }
+
+  const markers = Array.from(markerByTime.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map((x) => x[1]);
+
+  // Plain-Thai structural diagnosis ("ตอนนี้เกิดอะไรขึ้น & แพทเทิร์นอะไร")
+  const aiPat =
+    aiReport?.fxConfluenceSummary?.patternThai ||
+    aiReport?.chartPatterns?.[0] ||
+    (pivotHighs.length >= 2 &&
+    bars[pivotHighs[pivotHighs.length - 1]].high < bars[pivotHighs[pivotHighs.length - 2]].high &&
+    pivotLows.length >= 2 &&
+    bars[pivotLows[pivotLows.length - 1]].low < bars[pivotLows[pivotLows.length - 2]].low
+      ? 'Downtrend Channel (ยอดต่ำลง + ฐานต่ำลงต่อเนื่อง)'
+      : pivotHighs.length >= 2 &&
+        bars[pivotHighs[pivotHighs.length - 1]].high > bars[pivotHighs[pivotHighs.length - 2]].high &&
+        pivotLows.length >= 2 &&
+        bars[pivotLows[pivotLows.length - 1]].low > bars[pivotLows[pivotLows.length - 2]].low
+      ? 'Uptrend Channel (ยกไฮ + ยกโลว์ต่อเนื่อง)'
+      : 'Sideways Consolidation (แกว่งสะสมในกรอบแนวรับ–แนวต้าน)');
+
+  const happeningNowThai =
+    activePlan?.fxSignals?.shockAlertThai ||
+    activePlan?.fxSignals?.smcThai ||
+    activePlan?.reasoningThai ||
+    aiReport?.chartAnalysisThai ||
+    (fibs.impulseDirection === 'DOWN'
+      ? `กราฟเพิ่งทิ้งตัวจากยอด High ลงสร้างฐาน Low และกำลังทดสอบโซนพัก Fibonacci / แนวต้านเพื่อเลือกทางต่อ`
+      : `กราฟฟื้นตัวจากฐาน Low ขึ้นทำยอด High และกำลังพักฐานตามสัดส่วน Fibonacci เหนือแนวรับสำคัญ`);
+
+  // Build SMC Zones (Order Block, Demand, Supply, FVG) — prefer backend Forex AI SMC if present, else compute from visible candles
+  const fxSmc = activePlan?.fxSignals?.smcLevels;
+  const approxAtr =
+    bars.slice(-14).reduce((s, b) => s + Math.max(0, b.high - b.low), 0) / Math.min(14, bars.length);
+  let fallbackOrderBlock: MagicSmcZones['orderBlock'] = null;
+  let fallbackFvg: [number, number] | null = null;
+  for (let i = bars.length - 2; i >= 2; i--) {
+    const prev = bars[i - 1];
+    const cur = bars[i];
+    const body = Math.abs(cur.close - cur.open);
+    if (!fallbackOrderBlock && prev.close < prev.open && cur.close > cur.open && body >= approxAtr * 1.15) {
+      fallbackOrderBlock = { dir: 'BULL', band: [prev.low, Math.max(prev.open, prev.high)] };
+    } else if (!fallbackOrderBlock && prev.close > prev.open && cur.close < cur.open && body >= approxAtr * 1.15) {
+      fallbackOrderBlock = { dir: 'BEAR', band: [Math.min(prev.open, prev.low), prev.high] };
+    }
+    if (!fallbackFvg && i >= 2) {
+      const c0 = bars[i - 2];
+      if (cur.low > c0.high + approxAtr * 0.1) fallbackFvg = [c0.high, cur.low];
+      else if (cur.high < c0.low - approxAtr * 0.1) fallbackFvg = [cur.high, c0.low];
+    }
+    if (fallbackOrderBlock && fallbackFvg) break;
+  }
+
+  const smc: MagicSmcZones = fxSmc
+    ? {
+        structureTag: fxSmc.structureTag || 'RANGE',
+        demandZone: fxSmc.demandZone ? [fxSmc.demandZone.low, fxSmc.demandZone.high] : null,
+        supplyZone: fxSmc.supplyZone ? [fxSmc.supplyZone.low, fxSmc.supplyZone.high] : null,
+        orderBlock: fxSmc.bullishOB
+          ? { dir: 'BULL', band: [fxSmc.bullishOB.low, fxSmc.bullishOB.high] }
+          : fxSmc.bearishOB
+          ? { dir: 'BEAR', band: [fxSmc.bearishOB.low, fxSmc.bearishOB.high] }
+          : null,
+        fvgZone: fxSmc.fvgZone ? [fxSmc.fvgZone.low, fxSmc.fvgZone.high] : null,
+      }
+    : {
+        structureTag:
+          pivotHighs.length >= 2 &&
+          bars[pivotHighs[pivotHighs.length - 1]].high > bars[pivotHighs[pivotHighs.length - 2]].high
+            ? 'BOS_BULL'
+            : pivotLows.length >= 2 &&
+              bars[pivotLows[pivotLows.length - 1]].low < bars[pivotLows[pivotLows.length - 2]].low
+            ? 'BOS_BEAR'
+            : 'RANGE',
+        demandZone: supportLevel !== null ? [Math.max(0, supportLevel - approxAtr * 0.2), supportLevel + approxAtr * 0.35] : null,
+        supplyZone: resistanceLevel !== null ? [Math.max(0, resistanceLevel - approxAtr * 0.35), resistanceLevel + approxAtr * 0.2] : null,
+        orderBlock: fallbackOrderBlock,
+        fvgZone: fallbackFvg,
+      };
 
   return {
     resistanceRay,
     supportRay,
     resistanceLevel,
     supportLevel,
-    markers: rawMarkers.map((m) => m.marker),
+    fibs,
+    smc,
+    markers,
+    detectedPatternThai: aiPat,
+    happeningNowThai,
+    reversalCount,
   };
 }
 
@@ -339,6 +610,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   onLoadMoreHistory,
   timeframe,
   activePlan,
+  aiReport,
   lockedPlanRecord,
   planLiveStatus,
   planStatusLabel,
@@ -361,6 +633,13 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const entryPrimitiveRef = useRef<EntryZoneBandPrimitive | null>(null);
+  const extraPrimitivesRef = useRef<EntryZoneBandPrimitive[]>([]);
+  const initialWindowKeyRef = useRef<{ key: string; startTime: number; barCount: number }>({
+    key: '',
+    startTime: 0,
+    barCount: 0,
+  });
+  const [seriesEpoch, setSeriesEpoch] = useState<number>(0);
   const lastMetaRef = useRef<{
     assetId: string;
     timeframe: Timeframe;
@@ -398,8 +677,17 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
   );
 
-  const isIntraday = timeframe === '1D' || timeframe === '5D';
+  const isIntraday =
+    timeframe === '1D' ||
+    timeframe === '5D' ||
+    timeframe === 'M15' ||
+    timeframe === 'H1' ||
+    timeframe === 'H4';
   const decimals = useMemo(() => getAssetPriceDecimals(asset), [asset]);
+  const visibleTimeframes = useMemo(
+    () => (isLeveragedFxInstrument(asset) ? FOREX_TIMEFRAMES : EQUITY_TIMEFRAMES),
+    [asset]
+  );
 
   // Close indicator popover when clicking outside
   useEffect(() => {
@@ -487,7 +775,24 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
           : Math.min(unique.length, 22);
     }
 
-    const windowStart = Math.max(0, unique.length - initialWindowCount);
+    const tfKey = `${asset.id}::${timeframe}`;
+    let windowStart = Math.max(0, unique.length - initialWindowCount);
+    if (
+      initialWindowKeyRef.current.key === tfKey &&
+      initialWindowKeyRef.current.startTime > 0 &&
+      unique.length >= initialWindowKeyRef.current.barCount
+    ) {
+      const anchoredIdx = unique.findIndex((c) => c.time >= initialWindowKeyRef.current.startTime);
+      if (anchoredIdx >= 0) windowStart = anchoredIdx;
+    } else if (unique.length > 0) {
+      initialWindowKeyRef.current = {
+        key: tfKey,
+        startTime: unique[windowStart]?.time || unique[0].time,
+        barCount: unique.length,
+      };
+    }
+
+    const effectiveInitialWindowCount = Math.max(2, unique.length - windowStart);
     const hasVolume = unique.some((b) => b.volume > 0);
     const firstWindowBar = unique[windowStart];
     const lastBar = unique[unique.length - 1];
@@ -506,7 +811,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
 
     return {
       visibleBars: unique,
-      initialWindowCount,
+      initialWindowCount: effectiveInitialWindowCount,
       ema20,
       ema50,
       ema200,
@@ -516,15 +821,15 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       periodChangePct,
       rangeLabel,
     };
-  }, [candles, timeframe, asset.category]);
+  }, [candles, timeframe, asset.category, asset.id]);
 
   const magicData = useMemo(() => {
     if (!showMagicOverlay) return null;
     const windowSlice = prepared.visibleBars.slice(
       -Math.max(65, Math.min(260, prepared.initialWindowCount || 130))
     );
-    return computeMagicOverlays(windowSlice);
-  }, [showMagicOverlay, prepared.visibleBars, prepared.initialWindowCount]);
+    return computeMagicOverlays(windowSlice, activePlan, aiReport);
+  }, [showMagicOverlay, prepared.visibleBars, prepared.initialWindowCount, activePlan, aiReport]);
 
   useEffect(() => {
     const map = new Map<number, RawCandle>();
@@ -662,6 +967,16 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         vertLines: { visible: false },
         horzLines: { color: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.045)' },
       },
+      crosshair: {
+        vertLine: {
+          color: isDark ? 'rgba(148,163,184,0.35)' : 'rgba(15,23,42,0.25)',
+          labelBackgroundColor: isDark ? '#27272A' : '#111111',
+        },
+        horzLine: {
+          color: isDark ? 'rgba(148,163,184,0.35)' : 'rgba(15,23,42,0.25)',
+          labelBackgroundColor: isDark ? '#27272A' : '#111111',
+        },
+      },
       rightPriceScale: {
         borderVisible: false,
         scaleMargins: { top: 0.1, bottom: showVolume && prepared.hasVolume ? 0.2 : 0.08 },
@@ -791,6 +1106,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     if (mainSeriesRef.current) {
       markersPluginRef.current = createSeriesMarkers(mainSeriesRef.current, []);
     }
+    setSeriesEpoch((n) => n + 1);
   }, [decimals]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 4) Sync OHLCV data (live tick `.update()`, zero-jump left prepend, or initial fit)
@@ -829,10 +1145,27 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       prev.firstTime === firstT &&
       prev.lastTime === lastBar.time
     ) {
+      const upLive = prepared.periodChangePct >= 0;
+      main.applyOptions({
+        lineColor: upLive ? '#00C853' : '#F43F5E',
+        topColor: upLive ? 'rgba(0, 200, 83, 0.24)' : 'rgba(244, 63, 94, 0.24)',
+        bottomColor: upLive ? 'rgba(0, 200, 83, 0.01)' : 'rgba(244, 63, 94, 0.01)',
+        crosshairMarkerBackgroundColor: upLive ? '#00C853' : '#F43F5E',
+      });
       main.update({
         time: lastBar.time as UTCTimestamp,
         value: lastBar.close,
       });
+      const lastEma20 = prepared.ema20[prepared.ema20.length - 1];
+      const lastEma50 = prepared.ema50[prepared.ema50.length - 1];
+      const lastEma200 = prepared.ema200[prepared.ema200.length - 1];
+      const lastBbU = prepared.bbUpper[prepared.bbUpper.length - 1];
+      const lastBbL = prepared.bbLower[prepared.bbLower.length - 1];
+      if ((showEMA || showMagicOverlay) && lastEma20) ema20SeriesRef.current?.update(lastEma20);
+      if ((showEMA || showMagicOverlay) && lastEma50) ema50SeriesRef.current?.update(lastEma50);
+      if (showEMA && lastEma200) ema200SeriesRef.current?.update(lastEma200);
+      if (showBB && lastBbU) bbUpperSeriesRef.current?.update(lastBbU);
+      if (showBB && lastBbL) bbLowerSeriesRef.current?.update(lastBbL);
       if (showVolume && prepared.hasVolume && volSeriesRef.current) {
         volSeriesRef.current.update({
           time: lastBar.time as UTCTimestamp,
@@ -886,8 +1219,8 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       }
     }
 
-    ema20SeriesRef.current?.setData(showEMA ? prepared.ema20 : []);
-    ema50SeriesRef.current?.setData(showEMA ? prepared.ema50 : []);
+    ema20SeriesRef.current?.setData(showEMA || showMagicOverlay ? prepared.ema20 : []);
+    ema50SeriesRef.current?.setData(showEMA || showMagicOverlay ? prepared.ema50 : []);
     ema200SeriesRef.current?.setData(showEMA ? prepared.ema200 : []);
     bbUpperSeriesRef.current?.setData(showBB ? prepared.bbUpper : []);
     bbLowerSeriesRef.current?.setData(showBB ? prepared.bbLower : []);
@@ -906,12 +1239,12 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     } else {
       chart.timeScale().fitContent();
     }
-  }, [prepared, asset.id, timeframe, showVolume, showEMA, showBB]);
+  }, [prepared, asset.id, timeframe, showVolume, showEMA, showBB, showMagicOverlay, seriesEpoch]);
 
   // 5) Toggle indicators without resetting viewport
   useEffect(() => {
-    ema20SeriesRef.current?.setData(showEMA ? prepared.ema20 : []);
-    ema50SeriesRef.current?.setData(showEMA ? prepared.ema50 : []);
+    ema20SeriesRef.current?.setData(showEMA || showMagicOverlay ? prepared.ema20 : []);
+    ema50SeriesRef.current?.setData(showEMA || showMagicOverlay ? prepared.ema50 : []);
     ema200SeriesRef.current?.setData(showEMA ? prepared.ema200 : []);
     bbUpperSeriesRef.current?.setData(showBB ? prepared.bbUpper : []);
     bbLowerSeriesRef.current?.setData(showBB ? prepared.bbLower : []);
@@ -929,7 +1262,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         volSeriesRef.current.setData([]);
       }
     }
-  }, [showEMA, showBB, showVolume]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showEMA, showBB, showVolume, showMagicOverlay]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 6) Clean, Non-Overlapping Overlays (Yellow Entry Zone + TP1 + SL, optional Magic Trendlines)
   useEffect(() => {
@@ -954,36 +1287,88 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       entryPrimitiveRef.current = null;
     }
 
+    for (const p of extraPrimitivesRef.current) {
+      try {
+        main.detachPrimitive(p);
+      } catch {
+        // ignore
+      }
+    }
+    extraPrimitivesRef.current = [];
+
     if (showMagicOverlay && magicData && prepared.visibleBars.length >= 14) {
       magicResSeriesRef.current?.setData(magicData.resistanceRay);
       magicSupSeriesRef.current?.setData(magicData.supportRay);
       markersPluginRef.current?.setMarkers(magicData.markers);
 
-      // Show S/R price labels cleanly only when AI Plan is off so price axis stays crisp & clutter-free
-      if (!showPlanOverlay) {
-        if (magicData.resistanceLevel !== null) {
-          priceLinesRef.current.push(
-            main.createPriceLine({
-              price: magicData.resistanceLevel,
-              color: 'rgba(244, 63, 94, 0.5)',
-              lineWidth: 1,
-              lineStyle: LineStyle.Dotted,
-              axisLabelVisible: true,
-              title: 'แนวต้าน',
-            })
-          );
-        }
-        if (magicData.supportLevel !== null) {
-          priceLinesRef.current.push(
-            main.createPriceLine({
-              price: magicData.supportLevel,
-              color: 'rgba(0, 200, 83, 0.5)',
-              lineWidth: 1,
-              lineStyle: LineStyle.Dotted,
-              axisLabelVisible: true,
-              title: 'แนวรับ',
-            })
-          );
+      // Draw Institutional SMC Bands (Demand Zone, Supply Zone, Order Block, FVG)
+      const attachSmcBand = (
+        band: [number, number] | null | undefined,
+        label: string,
+        tone: 'DEMAND' | 'SUPPLY' | 'OB' | 'FVG'
+      ) => {
+        if (!band || band[0] <= 0 || band[1] <= 0) return;
+        const p = new EntryZoneBandPrimitive(band[0], band[1], isDark, label, tone);
+        main.attachPrimitive(p);
+        extraPrimitivesRef.current.push(p);
+      };
+      attachSmcBand(magicData.smc.demandZone, 'Demand Zone (ฐานแรงซื้อ)', 'DEMAND');
+      attachSmcBand(magicData.smc.supplyZone, 'Supply Zone (ฐานแรงขาย)', 'SUPPLY');
+      if (magicData.smc.orderBlock) {
+        attachSmcBand(
+          magicData.smc.orderBlock.band,
+          magicData.smc.orderBlock.dir === 'BULL' ? 'Bullish OB (Order Block)' : 'Bearish OB (Order Block)',
+          'OB'
+        );
+      }
+      attachSmcBand(magicData.smc.fvgZone, 'FVG Imbalance (ช่องว่างราคา)', 'FVG');
+
+      if (magicData.resistanceLevel !== null) {
+        priceLinesRef.current.push(
+          main.createPriceLine({
+            price: magicData.resistanceLevel,
+            color: 'rgba(244, 63, 94, 0.55)',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'แนวต้าน (High)',
+          })
+        );
+      }
+      if (magicData.supportLevel !== null) {
+        priceLinesRef.current.push(
+          main.createPriceLine({
+            price: magicData.supportLevel,
+            color: 'rgba(0, 200, 83, 0.55)',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'แนวรับ (Low)',
+          })
+        );
+      }
+
+      // Complete Fibonacci Retracement & Extension Ladder in Magic Mode
+      if (magicData.fibs) {
+        const fibRows: Array<{ val: number; title: string; color: string; width?: 1 | 2 }> = [
+          { val: magicData.fibs.fib382, title: 'Fib 38.2% (พักตื้น)', color: 'rgba(56, 189, 248, 0.50)' },
+          { val: magicData.fibs.fib500, title: 'Fib 50.0% (กึ่งกลาง)', color: 'rgba(56, 189, 248, 0.65)' },
+          { val: magicData.fibs.fib618, title: 'Fib 61.8% ★ (Golden)', color: '#0EA5E9', width: 1 },
+          { val: magicData.fibs.ext1272, title: 'Fib 127.2% (เป้าไกล)', color: 'rgba(168, 85, 247, 0.55)' },
+        ];
+        for (const f of fibRows) {
+          if (f.val > 0) {
+            priceLinesRef.current.push(
+              main.createPriceLine({
+                price: f.val,
+                color: f.color,
+                lineWidth: f.width || 1,
+                lineStyle: LineStyle.Dotted,
+                axisLabelVisible: true,
+                title: f.title,
+              })
+            );
+          }
         }
       }
     } else {
@@ -992,21 +1377,31 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       markersPluginRef.current?.setMarkers([]);
     }
 
-    if (showPlanOverlay && activePlan && prepared.visibleBars.length >= 2) {
-      const zoneLabel =
-        activePlan.action === 'EXIT'
-          ? 'แนวรับเฝ้าระวัง'
-          : activePlan.action === 'WAIT'
-          ? 'โซนรอรับ'
-          : 'โซนเข้าซื้อ';
-      const tpLabel = activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าขาย';
+    if ((showPlanOverlay || showMagicOverlay) && activePlan && prepared.visibleBars.length >= 2) {
+      const isShortDir = activePlan.direction === 'SHORT';
+      const zoneLabel = isShortDir
+        ? activePlan.action === 'ENTRY'
+          ? 'โซนเข้า SELL'
+          : 'โซนดัก SELL'
+        : activePlan.action === 'EXIT'
+        ? 'แนวรับเฝ้าระวัง'
+        : activePlan.action === 'WAIT'
+        ? 'โซนรอรับ'
+        : 'โซนเข้าซื้อ';
+      const tpLabel = isShortDir
+        ? 'เป้าทำกำไร TP1'
+        : activePlan.action === 'EXIT'
+        ? 'แนวต้านรีบาวด์'
+        : 'เป้าทำกำไร TP1';
+      const slLabel = isShortDir ? 'ตัดขาดทุน SL (บน)' : 'ตัดขาดทุน SL';
 
       if (activePlan.entryLow > 0 && activePlan.entryHigh > 0) {
         const prim = new EntryZoneBandPrimitive(
           activePlan.entryLow,
           activePlan.entryHigh,
           isDark,
-          zoneLabel
+          zoneLabel,
+          'YELLOW'
         );
         main.attachPrimitive(prim);
         entryPrimitiveRef.current = prim;
@@ -1025,6 +1420,19 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         );
       }
 
+      if (showMagicOverlay && activePlan.takeProfit2 > 0) {
+        priceLinesRef.current.push(
+          main.createPriceLine({
+            price: activePlan.takeProfit2,
+            color: 'rgba(16, 185, 129, 0.55)',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'เป้าไกล TP2',
+          })
+        );
+      }
+
       if (activePlan.stopLoss > 0) {
         priceLinesRef.current.push(
           main.createPriceLine({
@@ -1033,7 +1441,20 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
-            title: 'ตัดขาดทุน',
+            title: slLabel,
+          })
+        );
+      }
+
+      if (!showMagicOverlay && activePlan.fxSignals?.fibLevels?.fib618 && activePlan.fxSignals.fibLevels.fib618 > 0) {
+        priceLinesRef.current.push(
+          main.createPriceLine({
+            price: activePlan.fxSignals.fibLevels.fib618,
+            color: '#0EA5E9',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'Fib 61.8%',
           })
         );
       }
@@ -1045,6 +1466,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     activePlan,
     isDark,
     prepared.visibleBars.length,
+    seriesEpoch,
   ]);
 
   const handleResetZoom = () => {
@@ -1316,12 +1738,16 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         )}
       </div>
 
-      {/* Simple 3-Chip Plain-Thai Plan Summary (Action-Aware & Responsive on 375px!) */}
+      {/* Simple 3-Chip Plain-Thai Plan Summary (Action- & Direction-Aware & Responsive on 375px!) */}
       {showPlanOverlay && activePlan && (
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-xl bg-[#FFF9EB] border border-[#FDE68A] px-2 py-2 flex flex-col justify-center min-w-0">
             <div className="text-[10px] font-bold text-[#B45309] truncate">
-              {activePlan.action === 'EXIT'
+              {activePlan.direction === 'SHORT'
+                ? activePlan.action === 'ENTRY'
+                  ? 'โซนเข้า SELL'
+                  : 'โซนดัก SELL'
+                : activePlan.action === 'EXIT'
                 ? 'แนวรับเฝ้าระวัง'
                 : activePlan.action === 'WAIT'
                 ? 'โซนรอรับ'
@@ -1338,14 +1764,20 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
           </div>
           <div className="rounded-xl bg-[#EEFCF3] border border-[#BBF7D0] px-2 py-2 flex flex-col justify-center min-w-0">
             <div className="text-[10px] font-bold text-[#047857] truncate">
-              {activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าทำกำไร'}
+              {activePlan.direction === 'SHORT'
+                ? 'เป้ากำไร SELL'
+                : activePlan.action === 'EXIT'
+                ? 'แนวต้านรีบาวด์'
+                : 'เป้าทำกำไร'}
             </div>
             <div className="text-xs font-black text-[#00A83E] tabular-nums mt-0.5 truncate">
               {formatAssetPrice(activePlan.takeProfit1, asset)}
             </div>
           </div>
           <div className="rounded-xl bg-[#FFF1F3] border border-[#FECDD3] px-2 py-2 flex flex-col justify-center min-w-0">
-            <div className="text-[10px] font-bold text-[#BE123C] truncate">จุดตัดขาดทุน</div>
+            <div className="text-[10px] font-bold text-[#BE123C] truncate">
+              {activePlan.direction === 'SHORT' ? 'จุดตัดขาดทุน (บน)' : 'จุดตัดขาดทุน'}
+            </div>
             <div className="text-xs font-black text-[#E11D48] tabular-nums mt-0.5 truncate">
               {formatAssetPrice(activePlan.stopLoss, asset)}
             </div>
@@ -1353,9 +1785,112 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         </div>
       )}
 
-      {/* Clean Timeframe Bar */}
+      {/* AI Magic Complete Line Guide & Chart Narrative (Easy-to-Understand Beginner Map!) */}
+      {showMagicOverlay && magicData && (
+        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2.5 text-[11px]">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 font-black text-[#111111]">
+              <Sparkles className="w-3.5 h-3.5 text-[#7E22CE]" />
+              <span>AI Magic Map • แผนภาพอ่านกราฟฉบับเข้าใจง่าย</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-[#F3E8FF] border border-[#E9D5FF] text-[10px] font-extrabold text-[#7E22CE] truncate max-w-full">
+              แพทเทิร์น: {magicData.detectedPatternThai}
+            </span>
+          </div>
+
+          <p className="text-[11px] font-semibold text-[#475569] leading-relaxed">
+            <strong className="text-[#111111]">กราฟกำลังเกิดอะไรขึ้น:</strong> {magicData.happeningNowThai}
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+            {activePlan && (
+              <>
+                <div className="rounded-xl bg-[#FFF9EB] border border-[#FDE68A] px-2.5 py-2 space-y-0.5">
+                  <div className="font-black text-[#B45309]">🟡 โซนเข้าแผน ({activePlan.direction === 'SHORT' ? 'ดัก SELL' : 'เข้าซื้อ'})</div>
+                  <div className="font-extrabold text-[#111111] tabular-nums">
+                    {formatAssetPrice(activePlan.entryLow, asset)} – {formatAssetPrice(activePlan.entryHigh, asset)}
+                  </div>
+                  <div className="text-[10px] text-[#64748B]">แถบเหลือง = จุดรอเข้าไม้ได้เปรียบ ไม่ไล่ราคา</div>
+                </div>
+                <div className="rounded-xl bg-[#EEFCF3] border border-[#BBF7D0] px-2.5 py-2 space-y-0.5">
+                  <div className="font-black text-[#008531]">🟢 เป้ากำไร TP1 / TP2</div>
+                  <div className="font-extrabold text-[#111111] tabular-nums">
+                    {formatAssetPrice(activePlan.takeProfit1, asset)} / {formatAssetPrice(activePlan.takeProfit2, asset)}
+                  </div>
+                  <div className="text-[10px] text-[#64748B]">เส้นประเขียว = จุดแบ่งปิดล็อกกำไรตามแผน</div>
+                </div>
+                <div className="rounded-xl bg-[#FFF1F3] border border-[#FECDD3] px-2.5 py-2 space-y-0.5">
+                  <div className="font-black text-[#BE123C]">🔴 จุดตัดขาดทุน SL</div>
+                  <div className="font-extrabold text-[#111111] tabular-nums">
+                    {formatAssetPrice(activePlan.stopLoss, asset)}
+                  </div>
+                  <div className="text-[10px] text-[#64748B]">เส้นประแดง = ถ้าเกินจุดนี้แผนผิดทาง ต้องคัททันที</div>
+                </div>
+              </>
+            )}
+
+            {magicData.fibs && (
+              <div className="rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] px-2.5 py-2 space-y-0.5">
+                <div className="font-black text-[#0284C7]">🔵 เส้นประฟ้า (Fibonacci)</div>
+                <div className="font-extrabold text-[#111111] tabular-nums flex flex-wrap gap-x-2 leading-snug">
+                  <span>38.2%: {formatAssetPrice(magicData.fibs.fib382, asset)}</span>
+                  <span>61.8%★: {formatAssetPrice(magicData.fibs.fib618, asset)}</span>
+                </div>
+                <div className="text-[10px] text-[#64748B]">สัดส่วนพักตัวมาตรฐานที่ราคามักเด้งกลับตัว</div>
+              </div>
+            )}
+
+            <div className="rounded-xl bg-white border border-[#EAEEF4] px-2.5 py-2 space-y-0.5">
+              <div className="font-black text-[#111111]">🟠 เส้นแนวโน้ม + EMA 21 / 50</div>
+              <div className="text-[10px] text-[#475569] leading-snug">
+                เส้นแดงลากเชื่อมยอดต้าน • เส้นเขียวลากเชื่อมฐานรับ • เส้นส้ม/ฟ้า = ค่าเฉลี่ย EMA บอกทิศทางเทรนด์
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-white border border-[#EAEEF4] px-2.5 py-2 space-y-0.5">
+              <div className="font-black text-[#111111]">🔁 หมุด High / Low / จุดกลับตัว</div>
+              <div className="text-[10px] text-[#475569] leading-snug">
+                ชี้จุดสูงสุด–ต่ำสุดจริง และแท่งที่เกิดแรงปฏิเสธ/กลับตัว ({magicData.reversalCount} จุดในกรอบนี้)
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] px-2.5 py-2 space-y-0.5 sm:col-span-2 lg:col-span-3">
+              <div className="font-black text-[#4338CA]">
+                🏦 Smart Money Concepts (SMC: {magicData.smc.structureTag})
+              </div>
+              <div className="text-[10px] text-[#475569] leading-snug flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
+                {magicData.smc.demandZone && (
+                  <span>
+                    <strong className="text-[#047857]">Demand:</strong> {formatAssetPrice(magicData.smc.demandZone[0], asset)}–{formatAssetPrice(magicData.smc.demandZone[1], asset)}
+                  </span>
+                )}
+                {magicData.smc.supplyZone && (
+                  <span>
+                    <strong className="text-[#BE123C]">Supply:</strong> {formatAssetPrice(magicData.smc.supplyZone[0], asset)}–{formatAssetPrice(magicData.smc.supplyZone[1], asset)}
+                  </span>
+                )}
+                {magicData.smc.orderBlock && (
+                  <span>
+                    <strong className="text-[#4338CA]">
+                      {magicData.smc.orderBlock.dir === 'BULL' ? 'Bullish OB' : 'Bearish OB'}:
+                    </strong>{' '}
+                    {formatAssetPrice(magicData.smc.orderBlock.band[0], asset)}–{formatAssetPrice(magicData.smc.orderBlock.band[1], asset)}
+                  </span>
+                )}
+                {magicData.smc.fvgZone && (
+                  <span>
+                    <strong className="text-[#7E22CE]">FVG:</strong> {formatAssetPrice(magicData.smc.fvgZone[0], asset)}–{formatAssetPrice(magicData.smc.fvgZone[1], asset)}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Timeframe Bar (Isolated Forex vs Equity Timeframes!) */}
       <div className="flex items-center gap-1 overflow-x-auto pb-1 no-scrollbar">
-        {TIMEFRAMES.map((tf) => {
+        {visibleTimeframes.map((tf) => {
           const active = timeframe === tf.id;
           return (
             <button

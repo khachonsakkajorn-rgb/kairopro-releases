@@ -380,7 +380,7 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
       id: 'GOLD',
       label: 'ทอง & แร่',
       sub: 'แร่ธาตุ • พลังงาน',
-      count: categoryTotals.GOLD || 18,
+      count: categoryTotals.GOLD || 0,
       svgLogo: 'metal/gold',
       accentBg: 'bg-[#FFF7E0]',
     },
@@ -773,56 +773,62 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                   strokeWidth="12"
                 />
                 {/* ENTRY Segment */}
-                <circle
-                  cx="52"
-                  cy="52"
-                  r={donutR}
-                  fill="none"
-                  stroke="#00C853"
-                  strokeWidth={signalFilter === 'ENTRY' ? 14 : 12}
-                  strokeDasharray={`${Math.max(2, segEntry - 2)} ${donutC}`}
-                  strokeDashoffset={0}
-                  onClick={() => onSignalChange(signalFilter === 'ENTRY' ? 'ALL' : 'ENTRY')}
-                  className={`cursor-pointer transition-all duration-300 ${
-                    signalFilter !== 'ALL' && signalFilter !== 'ENTRY' ? 'opacity-25' : 'opacity-100'
-                  }`}
-                >
-                  <title>{`เข้าซื้อได้ ${counts.entry.toLocaleString()} (${entryPct}%)`}</title>
-                </circle>
+                {counts.entry > 0 && (
+                  <circle
+                    cx="52"
+                    cy="52"
+                    r={donutR}
+                    fill="none"
+                    stroke="#00C853"
+                    strokeWidth={signalFilter === 'ENTRY' ? 14 : 12}
+                    strokeDasharray={`${Math.max(2, segEntry - 2)} ${donutC}`}
+                    strokeDashoffset={0}
+                    onClick={() => onSignalChange(signalFilter === 'ENTRY' ? 'ALL' : 'ENTRY')}
+                    className={`cursor-pointer transition-all duration-300 ${
+                      signalFilter !== 'ALL' && signalFilter !== 'ENTRY' ? 'opacity-25' : 'opacity-100'
+                    }`}
+                  >
+                    <title>{`เข้าซื้อได้ ${counts.entry.toLocaleString()} (${entryPct}%)`}</title>
+                  </circle>
+                )}
                 {/* WAIT Segment */}
-                <circle
-                  cx="52"
-                  cy="52"
-                  r={donutR}
-                  fill="none"
-                  stroke="#F59E0B"
-                  strokeWidth={signalFilter === 'WAIT' ? 14 : 12}
-                  strokeDasharray={`${Math.max(2, segWait - 2)} ${donutC}`}
-                  strokeDashoffset={-segEntry}
-                  onClick={() => onSignalChange(signalFilter === 'WAIT' ? 'ALL' : 'WAIT')}
-                  className={`cursor-pointer transition-all duration-300 ${
-                    signalFilter !== 'ALL' && signalFilter !== 'WAIT' ? 'opacity-25' : 'opacity-100'
-                  }`}
-                >
-                  <title>{`รอก่อน ${counts.wait.toLocaleString()} (${waitPct}%)`}</title>
-                </circle>
+                {counts.wait > 0 && (
+                  <circle
+                    cx="52"
+                    cy="52"
+                    r={donutR}
+                    fill="none"
+                    stroke="#F59E0B"
+                    strokeWidth={signalFilter === 'WAIT' ? 14 : 12}
+                    strokeDasharray={`${Math.max(2, segWait - 2)} ${donutC}`}
+                    strokeDashoffset={-segEntry}
+                    onClick={() => onSignalChange(signalFilter === 'WAIT' ? 'ALL' : 'WAIT')}
+                    className={`cursor-pointer transition-all duration-300 ${
+                      signalFilter !== 'ALL' && signalFilter !== 'WAIT' ? 'opacity-25' : 'opacity-100'
+                    }`}
+                  >
+                    <title>{`รอก่อน ${counts.wait.toLocaleString()} (${waitPct}%)`}</title>
+                  </circle>
+                )}
                 {/* EXIT Segment */}
-                <circle
-                  cx="52"
-                  cy="52"
-                  r={donutR}
-                  fill="none"
-                  stroke="#EB3B5A"
-                  strokeWidth={signalFilter === 'EXIT' ? 14 : 12}
-                  strokeDasharray={`${Math.max(2, segExit - 2)} ${donutC}`}
-                  strokeDashoffset={-(segEntry + segWait)}
-                  onClick={() => onSignalChange(signalFilter === 'EXIT' ? 'ALL' : 'EXIT')}
-                  className={`cursor-pointer transition-all duration-300 ${
-                    signalFilter !== 'ALL' && signalFilter !== 'EXIT' ? 'opacity-25' : 'opacity-100'
-                  }`}
-                >
-                  <title>{`ระวัง/ขาย ${counts.exit.toLocaleString()} (${exitPct}%)`}</title>
-                </circle>
+                {counts.exit > 0 && (
+                  <circle
+                    cx="52"
+                    cy="52"
+                    r={donutR}
+                    fill="none"
+                    stroke="#EB3B5A"
+                    strokeWidth={signalFilter === 'EXIT' ? 14 : 12}
+                    strokeDasharray={`${Math.max(2, segExit - 2)} ${donutC}`}
+                    strokeDashoffset={-(segEntry + segWait)}
+                    onClick={() => onSignalChange(signalFilter === 'EXIT' ? 'ALL' : 'EXIT')}
+                    className={`cursor-pointer transition-all duration-300 ${
+                      signalFilter !== 'ALL' && signalFilter !== 'EXIT' ? 'opacity-25' : 'opacity-100'
+                    }`}
+                  >
+                    <title>{`ระวัง/ขาย ${counts.exit.toLocaleString()} (${exitPct}%)`}</title>
+                  </circle>
+                )}
               </svg>
 
               <button
@@ -1277,23 +1283,31 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                 Math.max(0, Math.round(((asset.price - asset.low52w) / span52) * 100))
               );
 
+              const isShortSig =
+                Boolean(sig.actionLabel?.includes('SELL') || sig.shortReason?.includes('SELL')) ||
+                (sig.stopLoss > sig.idealEntryHigh && sig.takeProfit1 < sig.idealEntryLow);
+
               const statusConfig =
                 sig.action === 'ENTRY'
                   ? {
-                      pill: 'เข้าซื้อได้',
-                      style: 'bg-[#5DF591] text-[#111111]',
-                      hint: sig.trendThai || 'อยู่ในโซนสะสม',
+                      pill: sig.actionLabel || (isShortSig ? 'เข้า SELL' : 'เข้าซื้อได้'),
+                      style: isShortSig
+                        ? 'bg-[#FFE4E8] text-[#BE123C]'
+                        : 'bg-[#5DF591] text-[#111111]',
+                      hint: sig.shortReason || sig.trendThai || 'อยู่ในโซนได้เปรียบ',
                     }
                   : sig.action === 'WAIT'
                   ? {
-                      pill: 'รอก่อน',
+                      pill: sig.actionLabel || (isShortSig ? 'รอเด้ง SELL' : 'รอย่อซื้อ'),
                       style: 'bg-[#FEF3C7] text-[#92400E]',
-                      hint: sig.trendThai || 'รอจังหวะย่อรับ',
+                      hint: sig.shortReason || sig.trendThai || 'รอจังหวะย่อรับ',
                     }
                   : {
-                      pill: sig.rsi14 >= 68 ? 'แบ่งขาย' : 'ชะลอซื้อ',
+                      pill: sig.actionLabel || (sig.rsi14 >= 68 ? 'แบ่งขาย' : 'ชะลอเทรด'),
                       style: 'bg-[#FFE4E8] text-[#BE123C]',
-                      hint: sig.rsi14 >= 68 ? 'ราคาขึ้นแรงมากแล้ว' : sig.trendThai || 'ชะลอรอจังหวะใหม่',
+                      hint:
+                        sig.shortReason ||
+                        (sig.rsi14 >= 68 ? 'ราคาขึ้นแรงมากแล้ว' : sig.trendThai || 'ชะลอรอจังหวะใหม่'),
                     };
 
               return (
@@ -1307,14 +1321,14 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                   onMouseEnter={() => schedulePrefetch(asset.id)}
                   onMouseLeave={cancelPrefetch}
                   onClick={() => onSelectAsset(asset)}
-                  className="group rounded-3xl bg-white hover:bg-[#FCFDFE] border border-[#EAEEF4] hover:border-[#00C853]/45 p-4 sm:p-5 shadow-[0_2px_14px_rgba(17,17,17,0.03)] hover:shadow-[0_14px_34px_rgba(17,17,17,0.08)] transition-all cursor-pointer flex flex-col justify-between gap-3.5 min-w-0"
+                  className="group rounded-3xl bg-white hover:bg-[#FCFDFE] border border-[#EAEEF4] hover:border-[#00C853]/45 p-4 sm:p-5 shadow-[0_2px_14px_rgba(17,17,17,0.025)] hover:shadow-[0_14px_34px_rgba(17,17,17,0.08)] transition-all cursor-pointer flex flex-col justify-between gap-3.5 min-w-0"
                 >
-                  {/* ZONE 1: Identity Header & Quiet Action Capsule */}
+                  {/* ZONE 1: Clean Identity Header + Status Capsule + Quick Buttons */}
                   <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
                       <AssetLogoAvatar asset={asset} />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-black text-base text-[#111111] tracking-tight truncate">
                             {formatAssetSymbol(asset.symbol, asset.category)}
                           </span>
@@ -1324,7 +1338,7 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                               title={asset.sessionLabelThai}
                             />
                           )}
-                          <span className="hidden sm:inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-[#F4F6FA] text-[#64748B] truncate max-w-[96px]">
+                          <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-[#F4F6FA] text-[#64748B] truncate max-w-[92px]">
                             {asset.exchange.replace(/\s+SPOT$/i, '')}
                           </span>
                         </div>
@@ -1334,7 +1348,7 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <span
                         className={`px-2.5 py-1 rounded-full text-[11px] font-black whitespace-nowrap shadow-2xs ${statusConfig.style}`}
                       >
@@ -1373,8 +1387,8 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                     </div>
                   </div>
 
-                  {/* ZONE 2: Hero Price + Plain-Thai Summary + AI Score Ring */}
-                  <div className="flex items-center justify-between gap-3 pt-0.5">
+                  {/* ZONE 2: Hero Live Price + Plain Reason + AI Conviction Ring */}
+                  <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-baseline gap-2 flex-wrap">
                         <PriceFlashSpan
@@ -1394,12 +1408,19 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                         </span>
                       </div>
 
-                      {/* Subtle Secondary Price / Extended Hours Reference */}
                       <div className="flex items-center gap-2 flex-wrap text-[11px] font-semibold text-[#64748B] tabular-nums">
                         {showThbMain ? (
                           <span>{formatAssetPrice(asset.price, asset)}</span>
                         ) : asset.currency === 'USD' && asset.category !== 'FOREX' && usdThbRate > 1 ? (
-                          <span>≈ {formatCurrency(asset.price * usdThbRate, 'THB', asset.price * usdThbRate >= 100 ? 0 : 2, asset.price * usdThbRate >= 100 ? 0 : 2)}</span>
+                          <span>
+                            ≈{' '}
+                            {formatCurrency(
+                              asset.price * usdThbRate,
+                              'THB',
+                              asset.price * usdThbRate >= 100 ? 0 : 2,
+                              asset.price * usdThbRate >= 100 ? 0 : 2
+                            )}
+                          </span>
                         ) : null}
 
                         {asset.extPrice !== null && asset.extLabel && (
@@ -1411,7 +1432,6 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                         )}
                       </div>
 
-                      {/* Status Badges: Holding / My Cost / Memo / Simple Verdict */}
                       <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                         {heldPnlPct !== undefined && (
                           <span
@@ -1456,13 +1476,13 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                     <div className="flex flex-col items-center gap-1 shrink-0">
                       <MiniScoreRing score={sig.score} size={44} strokeWidth={3.8} />
                       <span className="text-[9.5px] font-extrabold text-[#94A3B8]">
-                        คะแนน AI
+                        R:R {sig.riskReward}x
                       </span>
                     </div>
                   </div>
 
-                  {/* ZONE 3: Clean Visual Price Map + Labeled 3-Column Levels */}
-                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EEF2F6] p-3 space-y-2.5">
+                  {/* ZONE 3: Calm Risk↔Target Slider + 3 Even-Baseline Level Cards */}
+                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-2.5">
                     <TradeRangeTrackSVG
                       asset={asset}
                       currentPrice={asset.price}
@@ -1470,39 +1490,48 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                       entryLow={sig.idealEntryLow}
                       entryHigh={sig.idealEntryHigh}
                       tp1={sig.takeProfit1}
+                      direction={isShortSig ? 'SHORT' : 'LONG'}
                       compact
                     />
-                    <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-[#EAEEF4] text-left tabular-nums">
-                      <div className="min-w-0">
-                        <div className="text-[9.5px] font-bold text-[#94A3B8] flex items-center gap-1">
-                          <ShieldAlert className="w-2.5 h-2.5 text-[#E11D48] shrink-0" />
-                          <span className="truncate">ตัดขาดทุน</span>
+
+                    <div className="grid grid-cols-3 gap-1.5 tabular-nums">
+                      <div className="rounded-xl bg-[#FFF6F7] border border-[#FECDD3]/70 px-2 py-1.5 min-w-0">
+                        <div className="flex items-center gap-1 text-[9.5px] font-bold text-[#BE123C]">
+                          <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+                          <span className="truncate">{isShortSig ? 'SL (บน)' : 'ตัดขาดทุน'}</span>
                         </div>
-                        <div className="text-[11px] font-black text-[#E11D48] truncate mt-0.5">
+                        <div className="text-[11px] font-black text-[#E11D48] truncate mt-0.5 leading-tight">
                           {formatAssetPrice(sig.stopLoss, asset)}
                         </div>
                       </div>
 
-                      <div className="min-w-0 text-center">
-                        <div className="text-[9.5px] font-bold text-[#94A3B8] inline-flex items-center justify-center gap-1">
-                          <Target className="w-2.5 h-2.5 text-[#009939] shrink-0" />
-                          <span className="truncate">โซนซื้อ</span>
+                      <div className="rounded-xl bg-[#FEF9C3]/75 border border-[#FDE047] px-2 py-1.5 min-w-0 text-center">
+                        <div className="flex items-center justify-center gap-1 text-[9.5px] font-bold text-[#A16207]">
+                          <Target className="w-2.5 h-2.5 shrink-0" />
+                          <span className="truncate">{isShortSig ? 'โซน SELL' : 'โซนเข้า'}</span>
                         </div>
-                        <div className="text-[11px] font-black text-[#009939] truncate mt-0.5">
-                          {formatAssetPrice(sig.idealEntryLow, asset)}
+                        <div className="text-[11px] font-black text-[#111111] truncate mt-0.5 leading-tight">
+                          {formatAssetPrice(isShortSig ? sig.idealEntryHigh : sig.idealEntryLow, asset)}
                         </div>
                       </div>
 
-                      <div className="min-w-0 text-right">
-                        <div className="text-[9.5px] font-bold text-[#94A3B8] inline-flex items-center justify-end gap-1">
-                          <TrendingUp className="w-2.5 h-2.5 text-[#00B843] shrink-0" />
-                          <span className="truncate">เป้าขาย</span>
+                      <div className="rounded-xl bg-[#EEFCF3] border border-[#BBF7D0]/80 px-2 py-1.5 min-w-0 text-right">
+                        <div className="flex items-center justify-end gap-1 text-[9.5px] font-bold text-[#047857]">
+                          <TrendingUp className="w-2.5 h-2.5 shrink-0" />
+                          <span className="truncate">{isShortSig ? 'เป้า SELL' : 'เป้ากำไร'}</span>
                         </div>
-                        <div className="text-[11px] font-black text-[#111111] inline-flex items-center justify-end gap-0.5 truncate mt-0.5 w-full">
-                          <span className="truncate">{formatAssetPrice(sig.takeProfit1, asset)}</span>
-                          <ChevronRight className="w-3 h-3 text-[#94A3B8] group-hover:text-[#00B843] group-hover:translate-x-0.5 transition-all shrink-0" />
+                        <div className="text-[11px] font-black text-[#009939] truncate mt-0.5 leading-tight">
+                          {formatAssetPrice(sig.takeProfit1, asset)}
                         </div>
                       </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] font-bold text-[#94A3B8] px-0.5">
+                      <span className="truncate">{isShortSig ? 'ทิศทำกำไรลง (SELL)' : 'ทิศทำกำไรขึ้น (BUY)'}</span>
+                      <span className="inline-flex items-center gap-0.5 text-[#64748B] group-hover:text-[#00B843] transition-colors shrink-0">
+                        <span>ดูแผน & กราฟ</span>
+                        <ChevronRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
                     </div>
                   </div>
                 </motion.div>

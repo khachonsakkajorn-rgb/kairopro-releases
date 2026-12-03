@@ -213,8 +213,11 @@ html.dark body :where([class*="bg-[#E8FBF0]"], [class*="bg-[#EEFCF3]"], [class*=
 html.dark body :where([class*="bg-[#BBF7D0]"], [class*="bg-[#A7F3D0]"]) {
   background-color: rgba(16, 185, 129, 0.42);
 }
-html.dark body :where([class*="bg-[#FFF9EB]"], [class*="bg-[#FEF3C7]"], [class*="bg-[#FFFDF5]"], [class*="bg-[#FFFBF2]"]) {
-  background-color: rgba(245, 158, 11, 0.14);
+html.dark body :where([class*="bg-[#FFF9EB]"], [class*="bg-[#FEF3C7]"], [class*="bg-[#FFFDF5]"], [class*="bg-[#FFFBF2]"], [class*="bg-[#FEF9C3]"]) {
+  background-color: rgba(250, 204, 21, 0.14);
+}
+html.dark body :where([class*="bg-[#FDE047]"]) {
+  background-color: rgba(250, 204, 21, 0.58);
 }
 html.dark body :where([class*="bg-[#FFF0F2]"], [class*="bg-[#FFF1F3]"], [class*="bg-[#FFE4E8]"], [class*="bg-[#FFF1F2]"], [class*="bg-[#FFF6F7]"], [class*="bg-[#FFF5F5]"]) {
   background-color: rgba(244, 63, 94, 0.15);
@@ -257,8 +260,8 @@ html.dark body :where([class*="border-[#BBF7D0]"], [class*="border-[#A7F3D0]"]) 
 html.dark body :where([class*="border-[#FECDD3]"]) {
   border-color: rgba(251, 113, 133, 0.38);
 }
-html.dark body :where([class*="border-[#FDE68A]"]) {
-  border-color: rgba(251, 191, 36, 0.38);
+html.dark body :where([class*="border-[#FDE68A]"], [class*="border-[#FDE047]"], [class*="border-[#CA8A04]"]) {
+  border-color: rgba(250, 204, 21, 0.45);
 }
 html.dark body :where([class*="border-[#BFDBFE]"]) {
   border-color: rgba(56, 189, 248, 0.38);
@@ -285,7 +288,7 @@ html.dark body :where(section.bg-\[\#111111\], header.bg-\[\#111111\], div.bg-\[
 }
 
 /* Dark Mode indicator marker dots & live anchor pills on price tracks (pure White so they never vanish on dark bars!) */
-html.dark body span.rounded-full[class*="bg-[#111111]"]:not([class*="text-[#5DF591]"]) {
+html.dark body span.rounded-full[class*="bg-[#111111]"]:not([class*="text-[#5DF591]"]):not([class*="text-[#FDA4AF]"]) {
   background-color: #FFFFFF !important;
   border-color: #141414 !important;
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.7) !important;
@@ -342,8 +345,8 @@ html.dark body :where(
 html.dark body :where([class*="text-[#BE123C]"], [class*="text-[#E11D48]"]) {
   color: #FB7185;
 }
-html.dark body :where([class*="text-[#92400E]"], [class*="text-[#B45309]"]) {
-  color: #FBBF24;
+html.dark body :where([class*="text-[#92400E]"], [class*="text-[#B45309]"], [class*="text-[#CA8A04]"], [class*="text-[#A16207]"]) {
+  color: #FDE047;
 }
 html.dark body :where([class*="text-[#1D4ED8]"], [class*="text-[#0284C7]"], [class*="text-[#4F46E5]"]) {
   color: #38BDF8;

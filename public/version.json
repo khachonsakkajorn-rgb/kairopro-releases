@@ -1,13 +1,14 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.25",
-  "releasedAt": "2026-12-03T05:12:00.000Z",
+  "version": "1.0.26",
+  "releasedAt": "2026-12-03T12:14:10.991Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25",
-  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-Windows.exe",
-  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-macOS.dmg",
+  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.26",
+  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.26/KairoPro-1.0.26-Windows.exe",
+  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.26/KairoPro-1.0.26-macOS.dmg",
   "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-Android.apk",
   "notesThai": [
+    "อัปเกรด Forex AI SMC + Sudden Shock Guard, แยกไทม์เฟรม M15–MN, วาดกราฟ Magic SMC (OB/FVG/Supply/Demand), หลอด 3 สีโซนเข้าเหลือง และแก้บั๊กทั้งระบบ",
     "Quantum AI V3 (Multi-Horizon Institutional Brain): ออกแบบระบบวิเคราะห์ AI ใหม่ทั้งหมดแยก 3 ระยะอิสระ (เทรดสั้น EMA8/VWAP/Z10 • เทรดกลาง BOS/POC/CMF+OBV • เทรดยาว Fundamental/SMA200/Z200/13F)",
     "Market Regime & Walk-Forward Telemetry: ตรวจจับสภาวะตลาดอัตโนมัติ (เทรนด์ชัด / ไซด์เวย์ / ผันผวนสูงผิดปกติ) ด้วย ADX, CHOP 14, Efficiency Ratio, EPS Beat Streak, คำเตือนใกล้งบ พร้อมสถิติ Win Rate %, Expectancy (+R) และสัดส่วนขนาดไม้ Quarter-Kelly",
     "UI แผน AI โฉมใหม่บนหน้าข้อมูลทรัพย์สิน: เปรียบเทียบแผนสั้น-กลาง-ยาวได้ในคลิกเดียว พร้อมแถบ Telemetry เรียลไทม์บนหน้า Bento"

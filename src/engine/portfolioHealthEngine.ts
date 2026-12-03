@@ -125,7 +125,7 @@ export function runOnDevicePortfolioHealth(payload: {
           pnlPct >= 0 ? '+' : ''
         }${pnlPct.toFixed(1)}%)`,
       });
-    } else if (stopLoss > 0 && price > 0 && price <= stopLoss * 1.03) {
+    } else if (stopLoss > 0 && stopLoss < price && price <= stopLoss * 1.03) {
       positionAlerts.push({
         symbol: sym,
         assetId: h.assetId || sym,

@@ -195,7 +195,11 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
     if (subTab !== 'COMPARE' || compareIds.length === 0) return;
     let cancelled = false;
     setLoadingCompare(true);
-    apiFetch(`/api/universe/compare?ids=${encodeURIComponent(compareIds.join(','))}`)
+    apiFetch(
+      `/api/universe/compare?ids=${encodeURIComponent(compareIds.join(','))}&full=${
+        compareRange === 'ALL' ? '1' : '0'
+      }`
+    )
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
         if (!cancelled && Array.isArray(json?.items)) {
@@ -209,7 +213,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
     return () => {
       cancelled = true;
     };
-  }, [subTab, compareIds]);
+  }, [subTab, compareIds, compareRange === 'ALL']);
 
   // Fetch DCA Data
   useEffect(() => {
@@ -966,7 +970,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ onSelectAsset }) => {
                                   {item.category === 'FOREX'
                                     ? `~${Math.round(
                                         (item.signal.atr14 || 0) /
-                                          Math.max(0.00001, getForexPipSize(item.symbol))
+                                          Math.max(0.00001, getForexPipSize(item.symbol, item.price))
                                       )} pips/วัน`
                                     : formatAssetPrice(item.signal.atr14 || 0, item)}
                                 </span>

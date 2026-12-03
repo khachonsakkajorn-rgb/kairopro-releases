@@ -78,7 +78,31 @@ export const EconomicCalendarCard: React.FC<EconomicCalendarCardProps> = ({
     });
   }, [events, impactFilter, ccyFilter]);
 
-  if (!loading && events.length === 0) return null;
+  if (!loading && events.length === 0) {
+    return (
+      <section className="rounded-3xl bg-white border border-[#EAEEF4] px-4 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-xs font-bold text-[#64748B]">
+          <CalendarClock className="w-4 h-4 text-[#E11D48] shrink-0" />
+          <span>ปฏิทินข่าวเศรษฐกิจโหลดไม่สำเร็จชั่วคราว</span>
+        </div>
+        <button
+          onClick={() => {
+            setLoading(true);
+            apiFetch('/api/universe/economic-calendar')
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data) => {
+                if (data?.events) setEvents(data.events);
+              })
+              .catch(() => {})
+              .finally(() => setLoading(false));
+          }}
+          className="px-3 py-1.5 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[11px] font-black text-[#111111] transition-colors cursor-pointer shrink-0"
+        >
+          โหลดใหม่
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_16px_rgba(17,17,17,0.03)] space-y-3">

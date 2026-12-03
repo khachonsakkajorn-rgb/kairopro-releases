@@ -104,8 +104,11 @@ export function mergeLiveTickIntoCandles(
   if (jumpPct > maxJumpPct) return candles;
 
   const px = Number(livePrice.toFixed(dec));
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const canApplyDailyStats = timeframeKind === 'daily' && last.dateStr === todayStr;
+  const nowDt = new Date();
+  const todayUtc = nowDt.toISOString().slice(0, 10);
+  const todayLocal = new Date(nowDt.getTime() - nowDt.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  const canApplyDailyStats =
+    timeframeKind === 'daily' && (last.dateStr === todayUtc || last.dateStr === todayLocal);
 
   const mergedOpen =
     canApplyDailyStats &&

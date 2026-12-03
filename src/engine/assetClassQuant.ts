@@ -83,6 +83,7 @@ export function computeForexPositionSizing(params: {
   riskPct: number;
   leverage: number;
   splitOrders: number;
+  direction?: 'LONG' | 'SHORT' | 'NEUTRAL';
 }) {
   const {
     symbol,
@@ -98,6 +99,7 @@ export function computeForexPositionSizing(params: {
     riskPct,
     leverage,
     splitOrders,
+    direction,
   } = params;
 
   const usdThb = Math.max(20, usdThbRate || 34);
@@ -119,40 +121,69 @@ export function computeForexPositionSizing(params: {
       ? 2
       : 4;
 
-  // USD value per 1 pip for 1.00 Standard Lot (100,000 units)
+  // Dynamic USD per 1 unit of quote currency (covers all major, cross, and exotic FX pairs cleanly)
+  const USD_PER_CURRENCY: Record<string, number> = {
+    USD: 1,
+    EUR: 1.08,
+    GBP: 1.29,
+    CHF: 1.13,
+    AUD: 0.66,
+    NZD: 0.59,
+    CAD: 0.71,
+    SGD: 0.74,
+    JPY: 1 / 155,
+    THB: 1 / usdThb,
+    CNH: 1 / 7.25,
+    CNY: 1 / 7.25,
+    HKD: 1 / 7.78,
+    KRW: 1 / 1390,
+    INR: 1 / 84.5,
+    MYR: 1 / 4.45,
+    IDR: 1 / 15850,
+    VND: 1 / 25400,
+    PHP: 1 / 58.5,
+    TWD: 1 / 32.5,
+    SEK: 1 / 10.9,
+    NOK: 1 / 11.1,
+    MXN: 1 / 20.3,
+    ZAR: 1 / 18.1,
+  };
+
+  // Exact contract sizing per 1.00 Standard Lot:
+  // - XAUUSD (Spot Gold CFD): 100 troy oz -> notional = 100 * price, $100 per $1 move
+  // - XAGUSD (Spot Silver CFD): 5,000 troy oz -> notional = 5000 * price
+  // - Standard FX Pairs: 100,000 base units converted cleanly via live pair & quote parity
   let pipValuePerLotUSD = 10;
   let notionalOneLotUSD = 100_000;
-  if (quote === 'USD') {
+  if (clean.startsWith('XAU')) {
+    const unitsPerLot = 100;
+    pipValuePerLotUSD = unitsPerLot * pipSize;
+    notionalOneLotUSD = unitsPerLot * px;
+  } else if (clean.startsWith('XAG')) {
+    const unitsPerLot = 5_000;
+    pipValuePerLotUSD = unitsPerLot * pipSize;
+    notionalOneLotUSD = unitsPerLot * px;
+  } else if (quote === 'USD') {
     pipValuePerLotUSD = 100_000 * pipSize;
     notionalOneLotUSD = 100_000 * px;
   } else if (base === 'USD') {
     pipValuePerLotUSD = (100_000 * pipSize) / px;
     notionalOneLotUSD = 100_000;
-  } else if (quote === 'THB') {
-    pipValuePerLotUSD = (100_000 * pipSize) / usdThb;
-    notionalOneLotUSD = (100_000 * px) / usdThb;
-  } else if (quote === 'JPY') {
-    const approxUsdJpy = 150;
-    pipValuePerLotUSD = (100_000 * pipSize) / approxUsdJpy;
-    notionalOneLotUSD = (100_000 * px) / approxUsdJpy;
-  } else if (quote === 'GBP') {
-    notionalOneLotUSD = 127_000;
-    pipValuePerLotUSD = 12.7;
-  } else if (quote === 'EUR') {
-    notionalOneLotUSD = 108_000;
-    pipValuePerLotUSD = 10.8;
-  } else if (quote === 'CHF') {
-    notionalOneLotUSD = 113_000;
-    pipValuePerLotUSD = 11.3;
+  } else {
+    const quoteToUsd = USD_PER_CURRENCY[quote] ?? 1;
+    pipValuePerLotUSD = 100_000 * pipSize * quoteToUsd;
+    notionalOneLotUSD = 100_000 * px * quoteToUsd;
   }
 
   const effSlPips = Math.max(5, slPips || 25);
   const effTp1Pips = Math.max(5, tp1Pips || Math.round(effSlPips * 1.9));
 
   const rawLot =
-    riskBudgetUSD > 0 ? riskBudgetUSD / (effSlPips * Math.max(0.1, pipValuePerLotUSD)) : 0.01;
+    riskBudgetUSD > 0 ? riskBudgetUSD / (effSlPips * Math.max(0.05, pipValuePerLotUSD)) : 0.01;
   const totalLots = Math.max(0.01, Math.min(50, Math.floor(rawLot * 100) / 100));
-  const orders = Math.max(1, Math.min(3, splitOrders || 1));
+  // Cap split order count so small accounts don't multiply 0.01 min lot 2-3x past risk budget
+  const maxSplitSupported = Math.max(1, Math.floor(totalLots / 0.01));
+  const orders = Math.max(1, Math.min(3, splitOrders || 1, maxSplitSupported));
   const perOrderLot = Math.max(0.01, Math.floor((totalLots / orders) * 100) / 100);
   const actualTotalLots = Number((perOrderLot * orders).toFixed(2));
 
@@ -183,25 +214,50 @@ export function computeForexPositionSizing(params: {
     safetyLabelThai = 'ปานกลาง • ต้องคุม Stop-Loss เคร่งครัด';
   }
 
-  // Build exact price entry ladder for split execution
+  // Build exact price entry ladder for split execution (SHORT scales upward into supply; LONG scales downward into demand)
   const loBound = Math.min(entryLow || px, entryHigh || px);
   const hiBound = Math.max(entryLow || px, entryHigh || px);
-  const topEntry = Number((Math.abs(px - hiBound) <= pipSize * 20 ? px : hiBound).toFixed(pxDec));
-  const midEntry = Number(((loBound + topEntry) / 2).toFixed(pxDec));
-  const lowEntry = Number(loBound.toFixed(pxDec));
+  const isShort = direction === 'SHORT';
+  const entry1 = Number(
+    (isShort
+      ? Math.abs(px - loBound) <= pipSize * 20
+        ? px
+        : loBound
+      : Math.abs(px - hiBound) <= pipSize * 20
+      ? px
+      : hiBound
+    ).toFixed(pxDec)
+  );
+  const entryFar = Number((isShort ? hiBound : loBound).toFixed(pxDec));
+  const midEntry = Number(((entry1 + entryFar) / 2).toFixed(pxDec));
 
   const entryLadder: Array<{ orderIndex: number; roleThai: string; price: number; lots: number }> =
     orders === 1
-      ? [{ orderIndex: 1, roleThai: 'ไม้หลัก (เข้าโซนแผน)', price: topEntry, lots: actualTotalLots }]
+      ? [{ orderIndex: 1, roleThai: 'ไม้หลัก (เข้าโซนแผน)', price: entry1, lots: actualTotalLots }]
       : orders === 2
       ? [
-          { orderIndex: 1, roleThai: 'ไม้ที่ 1 (จุดเข้าแรก)', price: topEntry, lots: perOrderLot },
-          { orderIndex: 2, roleThai: 'ไม้ที่ 2 (Limit แนวรับ)', price: lowEntry, lots: perOrderLot },
+          { orderIndex: 1, roleThai: 'ไม้ที่ 1 (จุดเข้าแรก)', price: entry1, lots: perOrderLot },
+          {
+            orderIndex: 2,
+            roleThai: isShort ? 'ไม้ที่ 2 (Limit แนวต้าน)' : 'ไม้ที่ 2 (Limit แนวรับ)',
+            price: entryFar,
+            lots: perOrderLot,
+          },
         ]
       : [
-          { orderIndex: 1, roleThai: 'ไม้ที่ 1 (โซนบน)', price: topEntry, lots: perOrderLot },
+          {
+            orderIndex: 1,
+            roleThai: isShort ? 'ไม้ที่ 1 (โซนล่าง)' : 'ไม้ที่ 1 (โซนบน)',
+            price: entry1,
+            lots: perOrderLot,
+          },
           { orderIndex: 2, roleThai: 'ไม้ที่ 2 (กลางกรอบ)', price: midEntry, lots: perOrderLot },
-          { orderIndex: 3, roleThai: 'ไม้ที่ 3 (แนวรับลึก)', price: lowEntry, lots: perOrderLot },
+          {
+            orderIndex: 3,
+            roleThai: isShort ? 'ไม้ที่ 3 (แนวต้านลึก)' : 'ไม้ที่ 3 (แนวรับลึก)',
+            price: entryFar,
+            lots: perOrderLot,
+          },
         ];
 
   const estLossUSD = actualTotalLots * effSlPips * pipValuePerLotUSD;

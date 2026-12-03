@@ -5,6 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runOnDeviceAIAnalyst } from '../src/engine/aiAnalystEngine';
+import {
+  computeFastForexSignalFromTVRow,
+  isLeveragedFxInstrument,
+} from '../src/engine/forexAiEngine';
+import { runOnDevicePortfolioHealth } from '../src/engine/portfolioHealthEngine';
+import { pickTightestSwissquoteMid } from '../src/engine/quantPrimitives';
 import { getMineralConfig, MINERAL_COMMODITIES } from '../src/data/commodities';
 import { getForexGlobalClockSummary } from '../src/utils/forexZones';
 import {
@@ -50,6 +56,7 @@ export interface RawCandle {
 
 export interface ServerSignalSummary {
   action: SignalAction;
+  actionLabel?: string;
   score: number;
   rsi14: number;
   ema20: number;
@@ -565,7 +572,10 @@ function computeMarketClocks(
   ];
 }
 
-function computeFastSignalFromTVRow(d: any[], decimals = 2): ServerSignalSummary {
+function computeFastSignalFromTVRow(d: any[], decimals = 2, isLeveragedFx = false): ServerSignalSummary {
+  if (isLeveragedFx) {
+    return computeFastForexSignalFromTVRow(d, decimals);
+  }
   const round = (v: number) => Number(v.toFixed(decimals));
   const minFloor = decimals >= 4 ? 0.0001 : decimals === 3 ? 0.001 : 0.05;
   const minRisk = decimals >= 4 ? 0.0001 : decimals === 3 ? 0.001 : 0.01;
@@ -1429,7 +1439,7 @@ async function syncUniverseNow(force = false): Promise<void> {
             const sess = mapRawSession(d[22], existing.category, clocks);
             existing.session = sess.session;
             existing.sessionLabelThai = sess.labelThai;
-            existing.signal = computeFastSignalFromTVRow(d, dec);
+            existing.signal = computeFastSignalFromTVRow(d, dec, isLeveragedFxInstrument(existing));
           }
         }
         lastTickSyncMs = Date.now();
@@ -1518,8 +1528,15 @@ async function syncUniverseNow(force = false): Promise<void> {
         ensureFXBaseHistory(),
       ]);
 
-      if (usRes.status === 429 || thRes.status === 429) {
-        tvCooldownUntilMs = Date.now() + 65_000;
+      if (
+        usRes.status === 429 ||
+        thRes.status === 429 ||
+        usRes.status === 403 ||
+        thRes.status === 403 ||
+        globalRes.status === 403 ||
+        globalRes.status === 429
+      ) {
+        tvCooldownUntilMs = Date.now() + 90_000;
       }
 
       const [usJson, thJson, globalJson, cryptoJson] = await Promise.all([
@@ -1536,6 +1553,131 @@ async function syncUniverseNow(force = false): Promise<void> {
 
       const globalMap = new Map<string, any[]>();
       for (const r of globalRows) globalMap.set(r.s, r.d);
+
+      // Resilient Multi-Source Fallback (Yahoo Spark + Binance 24h) when TradingView is 403/429
+      if (globalMap.size === 0) {
+        const yToTicker = new Map<string, { ticker: string; sym: string; name: string }>();
+        for (const m of MINERAL_COMMODITIES) {
+          yToTicker.set(m.yahooSym, { ticker: m.id, sym: m.symbol, name: m.nameThai });
+        }
+        for (const fx of FOREX_UNIVERSE) {
+          yToTicker.set(`${fx.symbol}=X`, { ticker: fx.ticker, sym: fx.symbol, name: fx.nameThai });
+        }
+        for (const code of FX_CODES) {
+          const cfg = TV_FX_MAP[code];
+          yToTicker.set(`${code}THB=X`, { ticker: cfg.ticker, sym: `${code}THB`, name: `${code}/THB` });
+        }
+        yToTicker.set('DX-Y.NYB', { ticker: 'TVC:DXY', sym: 'DXY', name: 'Dollar Index' });
+        yToTicker.set('^SET.BK', { ticker: 'SET:SET', sym: 'SET', name: 'SET Index' });
+
+        const ySymsAll = Array.from(yToTicker.keys());
+        const sparkChunks: string[][] = [];
+        for (let i = 0; i < ySymsAll.length; i += 15) {
+          sparkChunks.push(ySymsAll.slice(i, i + 15));
+        }
+        await Promise.all(
+          sparkChunks.map(async (chunk) => {
+            try {
+              const r = await fetch(
+                `https://query1.finance.yahoo.com/v7/finance/spark?symbols=${encodeURIComponent(
+                  chunk.join(',')
+                )}&range=5d&interval=1d&_ts=${Date.now()}`,
+                { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(4500) }
+              );
+              if (!r.ok) return;
+              const j = (await r.json()) as any;
+              for (const row of j?.spark?.result || []) {
+                const yS = String(row?.symbol || '');
+                const meta = row?.response?.[0]?.meta;
+                const px = typeof meta?.regularMarketPrice === 'number' && meta.regularMarketPrice > 0 ? meta.regularMarketPrice : 0;
+                const info = yToTicker.get(yS);
+                if (!info || px <= 0) continue;
+                const prev =
+                  typeof meta?.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
+                    ? meta.chartPreviousClose
+                    : typeof meta?.previousClose === 'number' && meta.previousClose > 0
+                    ? meta.previousClose
+                    : px;
+                const chgPct = prev > 0 ? ((px - prev) / prev) * 100 : 0;
+                const hi = typeof meta?.regularMarketDayHigh === 'number' && meta.regularMarketDayHigh > 0 ? meta.regularMarketDayHigh : px;
+                const lo = typeof meta?.regularMarketDayLow === 'number' && meta.regularMarketDayLow > 0 ? meta.regularMarketDayLow : px;
+                const hi52 = typeof meta?.fiftyTwoWeekHigh === 'number' && meta.fiftyTwoWeekHigh > 0 ? meta.fiftyTwoWeekHigh : hi;
+                const lo52 = typeof meta?.fiftyTwoWeekLow === 'number' && meta.fiftyTwoWeekLow > 0 ? meta.fiftyTwoWeekLow : lo;
+                const tvArr = new Array(54).fill(null);
+                tvArr[0] = info.sym;
+                tvArr[1] = info.name;
+                tvArr[2] = 'FOREX';
+                tvArr[5] = px;
+                tvArr[6] = chgPct;
+                tvArr[7] = 50;
+                tvArr[8] = px;
+                tvArr[9] = px;
+                tvArr[10] = px;
+                tvArr[13] = hi;
+                tvArr[14] = lo;
+                tvArr[15] = px * 0.008;
+                tvArr[16] = hi52;
+                tvArr[17] = lo52;
+                tvArr[22] = 'market';
+                tvArr[45] = prev;
+                tvArr[46] = hi;
+                tvArr[47] = lo;
+                globalMap.set(info.ticker, tvArr);
+              }
+            } catch {}
+          })
+        );
+      }
+
+      if (cryptoRows.length === 0) {
+        try {
+          const br = await fetch('https://api.binance.com/api/v3/ticker/24hr', {
+            signal: AbortSignal.timeout(4500),
+          });
+          if (br.ok) {
+            const arr = (await br.json()) as any[];
+            const topUsdt = arr
+              .filter(
+                (x) =>
+                  typeof x?.symbol === 'string' &&
+                  x.symbol.endsWith('USDT') &&
+                  parseFloat(x.lastPrice) > 0 &&
+                  parseFloat(x.quoteVolume) > 5_000_000
+              )
+              .sort((a, b) => parseFloat(b.quoteVolume) - parseFloat(a.quoteVolume))
+              .slice(0, 120);
+            for (const x of topUsdt) {
+              const coin = x.symbol.replace(/USDT$/, '');
+              const lp = parseFloat(x.lastPrice);
+              const cp = parseFloat(x.priceChangePercent) || 0;
+              const hp = parseFloat(x.highPrice) || lp;
+              const lwp = parseFloat(x.lowPrice) || lp;
+              const qv = parseFloat(x.quoteVolume) || 0;
+              const tvArr = new Array(30).fill(null);
+              tvArr[0] = `${coin}USD`;
+              tvArr[1] = coin;
+              tvArr[2] = 'BINANCE';
+              tvArr[5] = lp;
+              tvArr[6] = cp;
+              tvArr[7] = 50;
+              tvArr[8] = lp;
+              tvArr[9] = lp;
+              tvArr[10] = lp;
+              tvArr[13] = hp;
+              tvArr[14] = lwp;
+              tvArr[15] = Math.max(lp * 0.015, (hp - lwp) * 0.4);
+              tvArr[16] = hp;
+              tvArr[17] = lwp;
+              tvArr[24] = qv;
+              tvArr[26] = parseFloat(x.openPrice) || lp;
+              tvArr[27] = hp;
+              tvArr[28] = lwp;
+              tvArr[29] = parseFloat(x.volume) || 0;
+              cryptoRows.push({ s: `CRYPTO:${coin}USD`, d: tvArr });
+            }
+          }
+        } catch {}
+      }
 
       const sampleUSSession = usRows[0]?.d?.[22];
       const sampleTHSession = thRows[0]?.d?.[22];
@@ -1666,7 +1808,7 @@ async function syncUniverseNow(force = false): Promise<void> {
           extChangePercent,
           extLabel,
           valueTraded: Number(d[27] ?? 0) * valMult,
-          signal: computeFastSignalFromTVRow(d),
+          signal: computeFastSignalFromTVRow(d, 2, isLeveragedFxInstrument({ category, symbol: sym })),
         };
       };
 
@@ -1750,7 +1892,7 @@ async function syncUniverseNow(force = false): Promise<void> {
           extChangePercent: null,
           extLabel: null,
           valueTraded: fxCfg.liquidityScore,
-          signal: computeFastSignalFromTVRow(d, dec),
+          signal: computeFastSignalFromTVRow(d, dec, true),
         };
         nextList.push(fxItem);
         nextById.set(fxItem.id, fxItem);
@@ -1840,10 +1982,22 @@ async function syncUniverseNow(force = false): Promise<void> {
         const rawType = String(d[3] || '');
         const category: AssetCategory =
           rawType === 'dr' || rawType === 'fund' ? 'TH_DR' : 'TH_STOCK';
-        const item = buildItem(r.s, d, category, 'THB', undefined, undefined, 34);
+        const thbPerUsd = Math.max(25, liveFXMap?.USD?.priceTHB || 34);
+        const item = buildItem(r.s, d, category, 'THB', undefined, undefined, 1 / thbPerUsd);
         nextList.push(item);
         nextById.set(item.id, item);
         if (!nextBySym.has(item.symbol)) nextBySym.set(item.symbol, item);
+      }
+
+      // Preserve cached TH/US items if one scanner endpoint hit rate limit / 429 while others succeeded
+      if (thRows.length === 0 && universeList.length > 0) {
+        for (const prev of universeList) {
+          if ((prev.category === 'TH_STOCK' || prev.category === 'TH_DR') && !nextById.has(prev.id)) {
+            nextList.push(prev);
+            nextById.set(prev.id, prev);
+            if (!nextBySym.has(prev.symbol)) nextBySym.set(prev.symbol, prev);
+          }
+        }
       }
 
       for (const r of usRows) {
@@ -1856,6 +2010,16 @@ async function syncUniverseNow(force = false): Promise<void> {
         nextList.push(item);
         nextById.set(item.id, item);
         if (!nextBySym.has(item.symbol)) nextBySym.set(item.symbol, item);
+      }
+
+      if (usRows.length === 0 && universeList.length > 0) {
+        for (const prev of universeList) {
+          if ((prev.category === 'US_STOCK' || prev.category === 'US_ETF') && !nextById.has(prev.id)) {
+            nextList.push(prev);
+            nextById.set(prev.id, prev);
+            if (!nextBySym.has(prev.symbol)) nextBySym.set(prev.symbol, prev);
+          }
+        }
       }
 
       nextList.sort((a, b) => b.valueTraded - a.valueTraded);
@@ -2156,6 +2320,44 @@ async function fetchForexCrossYahooNode(
   return [];
 }
 
+function aggregateTo4hCandles(hourly: RawCandle[], dec: number): RawCandle[] {
+  if (hourly.length === 0) return [];
+  const buckets = new Map<number, RawCandle[]>();
+  for (const c of hourly) {
+    const bucketTs = Math.floor(c.time / 14400) * 14400;
+    const arr = buckets.get(bucketTs);
+    if (arr) arr.push(c);
+    else buckets.set(bucketTs, [c]);
+  }
+  const out: RawCandle[] = [];
+  for (const [ts, arr] of Array.from(buckets.entries()).sort((a, b) => a[0] - b[0])) {
+    const open = arr[0].open;
+    const close = arr[arr.length - 1].close;
+    let high = arr[0].high;
+    let low = arr[0].low;
+    let vol = 0;
+    for (const c of arr) {
+      if (c.high > high) high = c.high;
+      if (c.low < low) low = c.low;
+      vol += c.volume || 0;
+    }
+    const d = new Date(ts * 1000);
+    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+      d.getUTCDate()
+    ).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:00`;
+    out.push({
+      time: ts,
+      dateStr,
+      open: Number(open.toFixed(dec)),
+      high: Number(high.toFixed(dec)),
+      low: Number(low.toFixed(dec)),
+      close: Number(close.toFixed(dec)),
+      volume: Math.round(vol),
+    });
+  }
+  return out;
+}
+
 async function fetchOlderCandlesBefore(
   item: UniverseAssetItem,
   tfRaw: string,
@@ -2168,14 +2370,18 @@ async function fetchOlderCandlesBefore(
   const nowSec = Math.floor(Date.now() / 1000);
   const ySym = getYahooSymbolForItem(item);
 
-  const isIntraday = tf === '1D' || tf === '5D';
-  const isWeekly = tf === '3Y' || tf === '5Y';
-  const isMonthly = tf === '10Y' || tf === 'MAX';
+  const isIntraday = tf === '1D' || tf === '5D' || tf === 'M15' || tf === 'H1' || tf === 'H4';
+  const isWeekly = tf === '3Y' || tf === '5Y' || tf === 'W1';
+  const isMonthly = tf === '10Y' || tf === 'MAX' || tf === 'MN';
   const isLongTerm = isWeekly || isMonthly;
-  const withDate = tf === '5D';
+  const withDate = tf === '5D' || tf === 'M15' || tf === 'H1' || tf === 'H4';
 
   const yInterval =
-    tf === '1D'
+    tf === 'M15'
+      ? '15m'
+      : tf === 'H1' || tf === 'H4'
+      ? '1h'
+      : tf === '1D'
       ? isFx
         ? '15m'
         : '5m'
@@ -2190,7 +2396,13 @@ async function fetchOlderCandlesBefore(
       : '1d';
 
   const binanceInterval =
-    tf === '1D'
+    tf === 'M15'
+      ? '15m'
+      : tf === 'H1'
+      ? '1h'
+      : tf === 'H4'
+      ? '4h'
+      : tf === '1D'
       ? '5m'
       : tf === '5D'
       ? '30m'
@@ -2273,6 +2485,10 @@ async function fetchOlderCandlesBefore(
     if (fxOlder.length > older.length) older = fxOlder;
   }
 
+  if (tf === 'H4' && older.length > 0) {
+    older = aggregateTo4hCandles(older, dec);
+  }
+
   const filtered = older.filter((c) => c.time < beforeSec);
   if (filtered.length === 0) {
     return { candles: [], hasMore: false };
@@ -2309,8 +2525,9 @@ async function fetchAssetCandlesForTimeframe(
   tfRaw: string
 ): Promise<RawCandle[]> {
   const tf = tfRaw.toUpperCase();
-  if (tf === '1M' || tf === '3M' || tf === '6M' || tf === 'YTD' || tf === '1Y') {
+  if (tf === '1M' || tf === '3M' || tf === '6M' || tf === 'YTD' || tf === '1Y' || tf === 'D1') {
     const daily = await fetchAssetDailyCandles(item);
+    if (tf === 'D1') return daily;
     if (tf === 'YTD') {
       const yearPrefix = `${new Date().getFullYear()}-`;
       const ytd = daily.filter((c) => c.dateStr.startsWith(yearPrefix));
@@ -2342,6 +2559,56 @@ async function fetchAssetCandlesForTimeframe(
       binanceLimit: number;
     }
   > = {
+    M15: {
+      range: '5d',
+      interval: '15m',
+      ttlMs: 30_000,
+      intraday: true,
+      withDate: true,
+      tfKind: 'intraday',
+      binanceInterval: '15m',
+      binanceLimit: 240,
+    },
+    H1: {
+      range: '1mo',
+      interval: '1h',
+      ttlMs: 60_000,
+      intraday: true,
+      withDate: true,
+      tfKind: 'intraday',
+      binanceInterval: '1h',
+      binanceLimit: 240,
+    },
+    H4: {
+      range: '3mo',
+      interval: '1h',
+      ttlMs: 90_000,
+      intraday: true,
+      withDate: true,
+      tfKind: 'intraday',
+      binanceInterval: '4h',
+      binanceLimit: 240,
+    },
+    W1: {
+      range: '3y',
+      interval: '1wk',
+      ttlMs: 15 * 60_000,
+      intraday: false,
+      withDate: false,
+      tfKind: 'weekly',
+      binanceInterval: '1w',
+      binanceLimit: 156,
+    },
+    MN: {
+      range: '10y',
+      interval: '1mo',
+      ttlMs: 30 * 60_000,
+      intraday: false,
+      withDate: false,
+      tfKind: 'monthly',
+      binanceInterval: '1M',
+      binanceLimit: 120,
+    },
     '1D': {
       range: '1d',
       interval: isFx ? '15m' : '5m',
@@ -2405,7 +2672,7 @@ async function fetchAssetCandlesForTimeframe(
   };
   const spec = cfg[tf] || cfg['3Y'];
   const dec = getChartDecimalsForItem(item);
-  const isLongTf = tf === '3Y' || tf === '5Y' || tf === '10Y' || tf === 'MAX';
+  const isLongTf = tf === '3Y' || tf === '5Y' || tf === '10Y' || tf === 'MAX' || tf === 'W1' || tf === 'MN';
   const maxJumpPct = item.category === 'GOLD' ? 0.025 : 0.12;
 
   // 1) Crypto: Binance Klines first (100% true exchange OHLCV on all timeframes!)
@@ -2441,7 +2708,7 @@ async function fetchAssetCandlesForTimeframe(
     isFx
   );
 
-  // 2a) Weekend/holiday 1D recovery: fetch 5d/5m and slice the most recent real trading session
+  // 2a) Weekend/holiday 1D recovery: fetch 5d/5m and slice the most recent 24h real trading session
   if (tf === '1D' && candles.length < 4) {
     const fiveD = await fetchYahooChartNode(
       ySym,
@@ -2458,12 +2725,12 @@ async function fetchAssetCandlesForTimeframe(
       const lastSession = fiveD.filter(
         (c) => new Date(c.time * 1000).toISOString().slice(0, 10) === lastDay
       );
-      candles = lastSession.length >= 4 ? lastSession : fiveD.slice(-78);
+      candles = lastSession.length >= 16 ? lastSession : fiveD.slice(-78);
     }
   }
 
-  // 2b) Young IPO / newly listed DR recovery on 10Y/MAX (retry weekly/daily if monthly < 6 bars)
-  if ((tf === '10Y' || tf === 'MAX') && candles.length < 6) {
+  // 2b) Young IPO / newly listed DR recovery on 10Y/MAX/MN
+  if ((tf === '10Y' || tf === 'MAX' || tf === 'MN') && candles.length < 6) {
     const wk = await fetchYahooChartNode(ySym, 'max', '1wk', dec, false, false, true, isFx);
     if (wk.length > candles.length) candles = wk;
   }
@@ -2480,6 +2747,10 @@ async function fetchAssetCandlesForTimeframe(
       isLongTf
     );
     if (fxCross.length > candles.length) candles = fxCross;
+  }
+
+  if (tf === 'H4' && candles.length > 0) {
+    candles = aggregateTo4hCandles(candles, dec);
   }
 
   if (candles.length >= 2) {
@@ -3276,7 +3547,7 @@ async function fetchRealCompanyProfile(
         strategyThai:
           'ความผันผวนสูง ควรแบ่งไม้เข้าตามโซนแนวรับหลักและวางจุด Stop-Loss เชิงโครงสร้างเสมอ',
       };
-      profileCache.set(item.id, { expiresAt: Date.now() + 30 * 60 * 1000, data: rep });
+      profileCache.set(item.id, { expiresAt: Date.now() + 30 * 60 * 1000, profile: rep });
       return rep;
     } else if (item.category === 'GOLD') {
       const mCfg = getMineralConfig(item.id);
@@ -3293,7 +3564,7 @@ async function fetchRealCompanyProfile(
           strengthsThai: mCfg.strengthsThai,
           strategyThai: mCfg.strategyThai,
         };
-        profileCache.set(item.id, { expiresAt: Date.now() + 30 * 60 * 1000, data: rep });
+        profileCache.set(item.id, { expiresAt: Date.now() + 30 * 60 * 1000, profile: rep });
         return rep;
       }
       rawDescription =
@@ -4657,7 +4928,7 @@ export function marketApiPlugin(): Plugin {
           if (universeList.length < 100 || force) {
             await syncUniverseNow(force);
           } else {
-            void syncUniverseNow(false);
+            syncUniverseNow(false).catch(() => {});
           }
 
           if (pathname === '/api/universe/query') {
@@ -4919,14 +5190,29 @@ export function marketApiPlugin(): Plugin {
 
             const binancePromise =
               binanceSyms.length > 0
-                ? fetch(
-                    `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(
-                      JSON.stringify(binanceSyms.slice(0, 20).map((b) => b.pair))
-                    )}`,
-                    { signal: AbortSignal.timeout(1600) }
-                  )
-                    .then((r) => (r.ok ? r.json() : null))
-                    .catch(() => null)
+                ? (async () => {
+                    const out: any[] = [];
+                    const chunks: typeof binanceSyms[] = [];
+                    for (let i = 0; i < binanceSyms.length; i += 20) {
+                      chunks.push(binanceSyms.slice(i, i + 20));
+                    }
+                    const results = await Promise.all(
+                      chunks.map((chunk) =>
+                        fetch(
+                          `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(
+                            JSON.stringify(chunk.map((b) => b.pair))
+                          )}`,
+                          { signal: AbortSignal.timeout(1600) }
+                        )
+                          .then((r) => (r.ok ? r.json() : null))
+                          .catch(() => null)
+                      )
+                    );
+                    for (const resArr of results) {
+                      if (Array.isArray(resArr)) out.push(...resArr);
+                    }
+                    return out.length > 0 ? out : null;
+                  })()
                 : Promise.resolve(null);
 
             const nonCryptoMap = new Map<string, string>();
@@ -4956,9 +5242,19 @@ export function marketApiPlugin(): Plugin {
                     .catch(() => null)
                 : Promise.resolve(null);
 
-            const sqSpotIds = rawIds.filter(
-              (id) => id === 'OANDA:XAUUSD' || id === 'OANDA:XAGUSD' || id.startsWith('FX:') || id.startsWith('OANDA:')
-            ).slice(0, 6);
+            const sqSpotIds = rawIds.filter((id) => {
+              const it = universeById.get(id);
+              return (
+                id === 'OANDA:XAUUSD' ||
+                id === 'OANDA:XAGUSD' ||
+                id === 'TVC:SILVER' ||
+                it?.symbol === 'XAGUSD' ||
+                it?.category === 'FOREX' ||
+                id.startsWith('FX:') ||
+                id.startsWith('FX_IDC:') ||
+                id.startsWith('OANDA:')
+              );
+            }).slice(0, 14);
             const sqPromises = Promise.all(
               sqSpotIds.map(async (id) => {
                 const it = universeById.get(id);
@@ -4967,14 +5263,11 @@ export function marketApiPlugin(): Plugin {
                 try {
                   const r = await fetch(
                     `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${pairRaw.slice(0, 3)}/${pairRaw.slice(3, 6)}?_ts=${Date.now()}`,
-                    { signal: AbortSignal.timeout(1500) }
+                    { signal: AbortSignal.timeout(1200) }
                   );
                   if (!r.ok) return null;
-                  const arr = (await r.json()) as any[];
-                  const p0 = arr?.[0]?.spreadProfilePrices?.[0];
-                  if (p0 && typeof p0.bid === 'number' && typeof p0.ask === 'number' && p0.bid > 0) {
-                    return { id, mid: (p0.bid + p0.ask) / 2 };
-                  }
+                  const best = pickTightestSwissquoteMid(await r.json());
+                  if (best && best.mid > 0) return { id, mid: best.mid };
                 } catch {}
                 return null;
               })
@@ -5394,7 +5687,11 @@ export function marketApiPlugin(): Plugin {
             // FAST-PATH 2: Forex & Spot Gold/Silver -> Swissquote BBO direct (returns immediately in ~90-180ms without waiting for Yahoo/TV!)
             const pairRaw = item.symbol || item.id.split(':')[1] || '';
             const isSqSpot =
-              (item.id === 'OANDA:XAUUSD' || item.id === 'OANDA:XAGUSD' || item.category === 'FOREX') &&
+              (item.id === 'OANDA:XAUUSD' ||
+                item.id === 'OANDA:XAGUSD' ||
+                item.id === 'TVC:SILVER' ||
+                item.symbol === 'XAGUSD' ||
+                item.category === 'FOREX') &&
               /^[A-Z]{6}$/.test(pairRaw);
 
             if (!gotTvQuote && isSqSpot) {
@@ -5407,10 +5704,9 @@ export function marketApiPlugin(): Plugin {
                   { signal: AbortSignal.timeout(950) }
                 );
                 if (sqRes.ok) {
-                  const sqJson = (await sqRes.json()) as any;
-                  const sqP0 = Array.isArray(sqJson) ? sqJson[0]?.spreadProfilePrices?.[0] : null;
-                  if (sqP0 && typeof sqP0.bid === 'number' && typeof sqP0.ask === 'number' && sqP0.bid > 0) {
-                    const mid = Number(((sqP0.bid + sqP0.ask) / 2).toFixed(pxDec));
+                  const best = pickTightestSwissquoteMid(await sqRes.json());
+                  if (best && best.mid > 0) {
+                    const mid = Number(best.mid.toFixed(pxDec));
                     livePrice = mid;
                     if (anchoredPrevClose > 0) {
                       liveChangePct = Number((((mid - anchoredPrevClose) / anchoredPrevClose) * 100).toFixed(2));
@@ -5616,7 +5912,7 @@ export function marketApiPlugin(): Plugin {
 
                 const baseRef = livePrice;
                 if (preMarketPrice === null && typeof meta?.preMarketPrice === 'number' && meta.preMarketPrice > 0) {
-                  preMarketPrice = Number(meta.preMarketPrice.toFixed(2));
+                  preMarketPrice = Number(meta.preMarketPrice.toFixed(pxDec));
                   preMarketChangePct =
                     typeof meta.preMarketChangePercent === 'number'
                       ? Number(meta.preMarketChangePercent.toFixed(2))
@@ -5625,7 +5921,7 @@ export function marketApiPlugin(): Plugin {
                       : null;
                 }
                 if (postMarketPrice === null && typeof meta?.postMarketPrice === 'number' && meta.postMarketPrice > 0) {
-                  postMarketPrice = Number(meta.postMarketPrice.toFixed(2));
+                  postMarketPrice = Number(meta.postMarketPrice.toFixed(pxDec));
                   postMarketChangePct =
                     typeof meta.postMarketChangePercent === 'number'
                       ? Number(meta.postMarketChangePercent.toFixed(2))
@@ -5638,7 +5934,7 @@ export function marketApiPlugin(): Plugin {
                   meta.fulldayPrice > 0 &&
                   Math.abs(meta.fulldayPrice - baseRef) > 0.005
                 ) {
-                  overnightPrice = Number(meta.fulldayPrice.toFixed(2));
+                  overnightPrice = Number(meta.fulldayPrice.toFixed(pxDec));
                   overnightChangePct =
                     typeof meta.fulldayChangePercent === 'number'
                       ? Number(meta.fulldayChangePercent.toFixed(2))
@@ -5897,6 +6193,7 @@ export function marketApiPlugin(): Plugin {
               .map((s) => s.trim())
               .filter(Boolean)
               .slice(0, 8);
+            const fullHistory = parsed.searchParams.get('full') === '1';
 
             const resolvedItems = rawIds
               .map((id) => universeById.get(id) || universeBySymbol.get(id.toUpperCase()))
@@ -5904,7 +6201,7 @@ export function marketApiPlugin(): Plugin {
 
             const compared = await Promise.all(
               resolvedItems.map(async (item) => {
-                const cached = detailResponseCache.get(item.id);
+                const cached = !fullHistory ? detailResponseCache.get(item.id) : null;
                 if (cached && cached.expiresAt > Date.now()) {
                   return {
                     item: { ...item },
@@ -5912,7 +6209,9 @@ export function marketApiPlugin(): Plugin {
                     aiReport: cached.payload.aiReport || null,
                   };
                 }
-                const candles = await fetchAssetDailyCandles(item);
+                const candles = fullHistory
+                  ? await fetchAssetCandlesForTimeframe(item, '5Y')
+                  : await fetchAssetDailyCandles(item);
                 const aiReport = await generateAIReport(item, candles, [], {
                   sourceLabel: 'Market Data',
                   institutionalPct: null,
@@ -5957,8 +6256,15 @@ export function marketApiPlugin(): Plugin {
                 : item.symbol.replace('.', '-');
             const pxDec = item.priceDecimals ?? 2;
 
-            const fxRate = liveFXMap.USD?.priceTHB && liveFXMap.USD.priceTHB > 20 ? liveFXMap.USD.priceTHB : 34.0;
-            const isUSD = item.currency === 'USD';
+            const usdRate = liveFXMap?.USD?.priceTHB && liveFXMap.USD.priceTHB > 20 ? liveFXMap.USD.priceTHB : 34.0;
+            const quoteCur = item.category === 'FOREX' ? (item.quoteCurrency || item.symbol.slice(3, 6)) : item.currency;
+            const fxRate =
+              quoteCur === 'THB'
+                ? 1
+                : quoteCur === 'USD'
+                ? usdRate
+                : (liveFXMap as any)?.[quoteCur]?.priceTHB || usdRate;
+            const isUSD = quoteCur !== 'THB';
             const monthlyPoints: Array<{ dateStr: string; close: number }> = [];
 
             try {
@@ -6072,7 +6378,7 @@ export function marketApiPlugin(): Plugin {
                 cagrPct: Number(cagrPct.toFixed(2)),
                 maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
                 totalShares: Number(totalShares.toFixed(6)),
-                avgCostNative: Number(avgCostNative.toFixed(2)),
+                avgCostNative: Number(avgCostNative.toFixed(pxDec)),
                 currentPrice: latestPrice,
                 series,
               })
@@ -6088,7 +6394,7 @@ export function marketApiPlugin(): Plugin {
             const body = rawBody ? JSON.parse(rawBody) : {};
             const inputHoldings = Array.isArray(body.holdings) ? body.holdings : [];
             const watchlistIds: string[] = Array.isArray(body.watchlistIds) ? body.watchlistIds : [];
-            const usdRate = Number(body.usdThbRate) || liveFXMap.USD?.priceTHB || 34.0;
+            const usdRate = Number(body.usdThbRate) || liveFXMap?.USD?.priceTHB || 34.0;
 
             const enrichedHoldings = inputHoldings.map((h: any) => {
               const u =
@@ -6153,9 +6459,17 @@ export function marketApiPlugin(): Plugin {
               child.stdin.end();
             });
 
+            const finalHealthReport =
+              healthReport ||
+              runOnDevicePortfolioHealth({
+                holdings: enrichedHoldings,
+                watchlist: enrichedWatchlist,
+                usdThbRate: usdRate,
+              });
+
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.end(JSON.stringify(healthReport || { error: 'Portfolio analysis failed' }));
+            res.end(JSON.stringify(finalHealthReport));
             return;
           }
 

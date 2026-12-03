@@ -487,11 +487,26 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
     if (trades.length === 0 || summary.totalValueTHB <= 0) return null;
     const sorted = [...trades].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
     let runningCost = 0;
+    const qtyByAsset = new Map<string, number>();
+    const costByAsset = new Map<string, number>();
     const pts: Array<{ date: string; cost: number; value: number }> = [];
     for (const tr of sorted) {
       const fx = tr.currency === 'USD' ? tr.fxRate || usdThbRate : 1;
-      const amt = tr.shares * tr.price * fx + (tr.fee || 0) * fx;
-      runningCost = tr.side === 'BUY' ? runningCost + amt : Math.max(0, runningCost - amt);
+      const key = tr.assetId || tr.symbol;
+      const curQty = qtyByAsset.get(key) || 0;
+      const curCost = costByAsset.get(key) || 0;
+      if (tr.side === 'BUY') {
+        const amt = tr.shares * tr.price * fx + (tr.fee || 0) * fx;
+        qtyByAsset.set(key, curQty + tr.shares);
+        costByAsset.set(key, curCost + amt);
+        runningCost += amt;
+      } else {
+        const sellQty = Math.min(curQty, tr.shares);
+        const costRemoved = curQty > 0 ? curCost * (sellQty / curQty) : 0;
+        qtyByAsset.set(key, Math.max(0, curQty - sellQty));
+        costByAsset.set(key, Math.max(0, curCost - costRemoved));
+        runningCost = Math.max(0, runningCost - costRemoved);
+      }
       pts.push({ date: tr.tradeDate, cost: runningCost, value: runningCost });
     }
     const todayStr = new Date().toISOString().slice(0, 10);

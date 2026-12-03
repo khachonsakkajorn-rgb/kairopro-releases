@@ -44,7 +44,13 @@ export type Timeframe =
   | '3Y'
   | '5Y'
   | '10Y'
-  | 'MAX';
+  | 'MAX'
+  | 'M15'
+  | 'H1'
+  | 'H4'
+  | 'D1'
+  | 'W1'
+  | 'MN';
 export type TradeHorizon = 'SHORT' | 'MEDIUM' | 'LONG';
 export type FXCurrencyCode =
   | 'USD'
@@ -212,6 +218,7 @@ export interface TimeframeTradePlan {
   timeframeHint: string;
   action: SignalAction;
   actionLabelThai: string;
+  direction?: 'LONG' | 'SHORT' | 'NEUTRAL';
   convictionScore: number;
   trendThai: string;
   entryLow: number;
@@ -230,7 +237,42 @@ export interface TimeframeTradePlan {
   expectancyR?: number | null;
   backtestTrades?: number;
   suggestedAllocPct?: number;
+  recommendedRiskPct?: number;
+  sessionQualityThai?: string;
   riskMultiplierNoteThai?: string;
+  planAudit?: {
+    status: 'APPROVED' | 'REFINED' | 'BLOCKED';
+    passedCount: number;
+    totalCount: number;
+    confluenceCount: number;
+    estimatedEvR: number;
+    summaryThai: string;
+    checks: Array<{ label: string; passed: boolean; noteThai: string }>;
+  };
+  fxSignals?: {
+    emaStackThai?: string;
+    divergenceThai?: string;
+    fibonacciThai?: string;
+    fibLevels?: {
+      fib382: number;
+      fib500: number;
+      fib618: number;
+      ext1272: number;
+      ext1618: number;
+    };
+    patternThai?: string;
+    newsBiasThai?: string;
+    smcThai?: string;
+    shockAlertThai?: string | null;
+    smcLevels?: {
+      structureTag: 'BOS_BULL' | 'BOS_BEAR' | 'CHOCH_BULL' | 'CHOCH_BEAR' | 'RANGE';
+      demandZone?: { low: number; high: number } | null;
+      supplyZone?: { low: number; high: number } | null;
+      bullishOB?: { low: number; high: number } | null;
+      bearishOB?: { low: number; high: number } | null;
+      fvgZone?: { low: number; high: number; side: 'BULL' | 'BEAR' } | null;
+    };
+  };
 }
 
 export type MarketRegimeCode = 'TRENDING' | 'RANGING' | 'HIGH_VOL_STRESS' | 'TRANSITION';
@@ -253,6 +295,7 @@ export interface AIQuantRegimeTelemetry {
 export interface AIAnalysisReport {
   generatedAt: string;
   mode: 'PYTHON_AI' | 'GEMINI_AI' | 'QUANT_AI';
+  engineDomain?: 'FOREX_LEVERAGED' | 'EQUITY_SPOT';
   convictionScore: number;
   verdictBadge: string;
   summaryThai: string;
@@ -271,6 +314,15 @@ export interface AIAnalysisReport {
   timeframePlans?: Record<TradeHorizon, TimeframeTradePlan>;
   regime?: AIQuantRegimeTelemetry;
   quantEdgeThai?: string;
+  fxConfluenceSummary?: {
+    emaStackThai: string;
+    divergenceThai: string;
+    fibonacciThai: string;
+    patternThai: string;
+    newsBiasThai: string;
+    smcThai?: string;
+    shockAlertThai?: string | null;
+  };
   computedIndicators?: {
     rsi14: number;
     ema20: number;

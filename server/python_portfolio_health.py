@@ -86,7 +86,7 @@ def analyze_portfolio(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "tag": f"RSI ร้อนแรง ({rsi:.0f})",
                 "message": f"{sym} ({weight_pct:.1f}% ของพอร์ต) อยู่ในโซนซื้อมากเกินไป อาจพิจารณาทยอยล็อกกำไรบางส่วน (P&L {pnl_pct:+.1f}%)",
             })
-        elif stop_loss > 0 and price > 0 and price <= stop_loss * 1.03:
+        elif 0 < stop_loss < price and price <= stop_loss * 1.03:
             position_alerts.append({
                 "symbol": sym,
                 "assetId": h.get("assetId") or sym,

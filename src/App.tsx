@@ -909,8 +909,17 @@ export const App: React.FC = () => {
         >;
 
         const tickMs = Date.now();
-        for (const qId of Object.keys(quotes)) {
-          lastLiveTickRef.current.set(qId, tickMs);
+        const prevById = new Map(itemsRef.current.map((x) => [x.id, x]));
+        for (const [qId, q] of Object.entries(quotes)) {
+          const cur = prevById.get(qId);
+          if (
+            !cur ||
+            q.price !== cur.price ||
+            q.changePercent !== cur.changePercent ||
+            q.extPrice !== cur.extPrice
+          ) {
+            lastLiveTickRef.current.set(qId, tickMs);
+          }
         }
 
         if (Array.isArray(json.marketPulse) && json.marketPulse.length > 0) {
@@ -981,7 +990,13 @@ export const App: React.FC = () => {
           for (const [id, q] of Object.entries(quotes)) {
             const cur = next[id];
             if (!cur) continue;
-            if (cur.price !== q.price || cur.changePercent !== q.changePercent || cur.extPrice !== q.extPrice) {
+            if (
+              cur.price !== q.price ||
+              cur.changePercent !== q.changePercent ||
+              cur.extPrice !== q.extPrice ||
+              (q.dayHigh !== null && cur.dayHigh !== q.dayHigh) ||
+              (q.dayLow !== null && cur.dayLow !== q.dayLow)
+            ) {
               changed = true;
               next[id] = {
                 ...cur,
@@ -990,6 +1005,8 @@ export const App: React.FC = () => {
                 extPrice: q.extPrice,
                 extChangePercent: q.extChangePercent,
                 extLabel: q.extLabel,
+                dayHigh: q.dayHigh ?? cur.dayHigh,
+                dayLow: q.dayLow ?? cur.dayLow,
               };
             }
           }
@@ -1034,7 +1051,7 @@ export const App: React.FC = () => {
             ? 12_000
             : appSettingsRef.current.powerMode === 'eco'
             ? 4_500
-            : 950;
+            : 650;
           const nextDelay = Math.max(200, baseMs - elapsed);
           timerId = setTimeout(tickLivePrices, nextDelay);
         }
@@ -1093,6 +1110,19 @@ export const App: React.FC = () => {
           if (upd !== it) changed = true;
           return upd;
         });
+        return changed ? next : prev;
+      });
+      setLiveAssetMap((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [key, it] of Object.entries(prev)) {
+          if (!it || it.category !== 'CRYPTO') continue;
+          const upd = applyCryptoPatch(it);
+          if (upd !== it) {
+            changed = true;
+            next[key] = upd;
+          }
+        }
         return changed ? next : prev;
       });
       setSelectedAsset((prev) => (prev ? applyCryptoPatch(prev) : prev));
@@ -1827,6 +1857,7 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setQuery('');
+                  setDebouncedQuery('');
                   setQuickResults([]);
                 }}
                 aria-label="ล้างคำค้นหา"
@@ -2644,7 +2675,7 @@ export const App: React.FC = () => {
                   `/api/universe/detail?id=${encodeURIComponent(targetId)}`
                 );
                 const json = await res.json();
-                if (json?.item) setSelectedAsset(json.item);
+                if (json?.item) selectAssetAndSyncHash(json.item);
               } catch {
                 // ignore
               }

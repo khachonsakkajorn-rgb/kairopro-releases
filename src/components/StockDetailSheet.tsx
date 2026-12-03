@@ -71,7 +71,8 @@ import {
   type FactorKey,
 } from './VisualWidgets';
 import { computeForexPositionSizing } from '../engine/assetClassQuant';
-import { resolveLockedAIPlan } from '../engine/aiPlanLockStore';
+import { isLeveragedFxInstrument } from '../engine/forexAiEngine';
+import { persistLockedAIPlan, resolveLockedAIPlan } from '../engine/aiPlanLockStore';
 import { mergeLiveTickIntoCandles, sanitizeCandles } from '../utils/candleSanitizer';
 import {
   formatAssetPrice,
@@ -103,8 +104,10 @@ interface StockDetailSheetProps {
 }
 
 function timeframeToHorizon(tf: Timeframe): TradeHorizon {
-  if (tf === '1D' || tf === '5D' || tf === '1M') return 'SHORT';
-  if (tf === '3Y' || tf === '5Y' || tf === '10Y' || tf === 'MAX') return 'LONG';
+  if (tf === 'M15' || tf === 'H1' || tf === '1D' || tf === '5D' || tf === '1M') return 'SHORT';
+  if (tf === 'W1' || tf === 'MN' || tf === '3Y' || tf === '5Y' || tf === '10Y' || tf === 'MAX') {
+    return 'LONG';
+  }
   return 'MEDIUM';
 }
 
@@ -210,8 +213,12 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   onOpenCreateAlert,
   onQuickSetPlanAlerts,
 }) => {
-  const [timeframe, setTimeframe] = useState<Timeframe>('3M');
-  const [selectedHorizon, setSelectedHorizon] = useState<TradeHorizon>('MEDIUM');
+  const [timeframe, setTimeframe] = useState<Timeframe>(() =>
+    isLeveragedFxInstrument(asset) ? 'H4' : '3M'
+  );
+  const [selectedHorizon, setSelectedHorizon] = useState<TradeHorizon>(() =>
+    timeframeToHorizon(isLeveragedFxInstrument(asset) ? 'H4' : '3M')
+  );
   const [heroRightTab, setHeroRightTab] = useState<'PLAN' | 'SIZER'>('PLAN');
   const [detailBentoTab, setDetailBentoTab] = useState<'SIGNALS' | 'FUNDAMENTALS' | 'NEWS'>('SIGNALS');
   const [selectedFactorKey, setSelectedFactorKey] = useState<FactorKey>('technical');
@@ -331,11 +338,20 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       setAiReport(null);
       setMarketSnapshot(null);
       setDividendReport(null);
+      const nextDefaultTf: Timeframe = isLeveragedFxInstrument(asset) ? 'H4' : '3M';
       setCostInput(savedCost ? String(savedCost) : '');
       setMemoInput(savedMemo || '');
       setShowCostForm(Boolean(savedCost || savedMemo));
-      setTimeframe('3M');
-      setSelectedHorizon('MEDIUM');
+      setTimeframe(nextDefaultTf);
+      setSelectedHorizon(timeframeToHorizon(nextDefaultTf));
+      setPlanRefreshNonce(0);
+      setFxRiskPct(1);
+      setFxLeverage(100);
+      setFxSplitOrders(2);
+      setCopiedPlan(false);
+      setQuickAlertDone(false);
+      setShareDone(false);
+      lastForceNonceRef.current = 0;
       setHeroRightTab('PLAN');
       setDetailBentoTab('SIGNALS');
       setSelectedFactorKey('technical');
@@ -348,6 +364,30 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       prevAssetId.current = asset.id;
     }
     loadFullDetail();
+    if (isLeveragedFxInstrument(asset)) {
+      const fxDefaultTf: Timeframe = 'H4';
+      setTimeframe(fxDefaultTf);
+      setSelectedHorizon(timeframeToHorizon(fxDefaultTf));
+      if (tfAbortRef.current) tfAbortRef.current.abort();
+      const ctrl = new AbortController();
+      tfAbortRef.current = ctrl;
+      setLoadingTfChart(true);
+      apiFetch(
+        `/api/universe/chart?id=${encodeURIComponent(asset.id)}&tf=${encodeURIComponent(fxDefaultTf)}`,
+        { signal: ctrl.signal }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (!ctrl.signal.aborted && Array.isArray(json?.candles)) {
+            tfCacheAtRef.current[fxDefaultTf] = Date.now();
+            setTfCandlesMap((prev) => ({ ...prev, [fxDefaultTf]: json.candles }));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoadingTfChart(false);
+        });
+    }
     return () => {
       if (abortRef.current) abortRef.current.abort();
       if (tfAbortRef.current) tfAbortRef.current.abort();
@@ -362,7 +402,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
         timeframe === '3M' ||
         timeframe === '6M' ||
         timeframe === 'YTD' ||
-        timeframe === '1Y';
+        timeframe === '1Y' ||
+        timeframe === 'D1';
       const bucketKey = isDailyWindow ? 'DAILY' : timeframe;
       if (
         !Number.isFinite(oldestTimeSec) ||
@@ -431,8 +472,20 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       setHoverLabel(null);
 
       const isDailyWindow =
-        tf === '1M' || tf === '3M' || tf === '6M' || tf === 'YTD' || tf === '1Y';
-      const ttlMs = tf === '1D' ? 30_000 : tf === '5D' ? 60_000 : 5 * 60_000;
+        tf === '1M' ||
+        tf === '3M' ||
+        tf === '6M' ||
+        tf === 'YTD' ||
+        tf === '1Y' ||
+        tf === 'D1';
+      const ttlMs =
+        tf === '1D' || tf === 'M15'
+          ? 30_000
+          : tf === '5D' || tf === 'H1'
+          ? 60_000
+          : tf === 'H4'
+          ? 90_000
+          : 5 * 60_000;
       const cachedAt = tfCacheAtRef.current[tf] || 0;
       const isFreshCache = Boolean(tfCandlesMap[tf]?.length) && Date.now() - cachedAt < ttlMs;
 
@@ -545,8 +598,10 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     const isSpotFast =
       asset.category === 'FOREX' ||
       asset.id === 'OANDA:XAUUSD' ||
-      asset.id === 'OANDA:XAGUSD';
-    const intervalMs = isCrypto ? 1000 : isSpotFast ? 500 : 750;
+      asset.id === 'OANDA:XAGUSD' ||
+      asset.id === 'TVC:SILVER' ||
+      asset.symbol === 'XAGUSD';
+    const intervalMs = isCrypto ? 1000 : isSpotFast ? 280 : 750;
     const pxDec =
       asset.priceDecimals ??
       (asset.category === 'FOREX'
@@ -682,10 +737,21 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       timeframe === '3M' ||
       timeframe === '6M' ||
       timeframe === 'YTD' ||
-      timeframe === '1Y';
-    const isIntraday = timeframe === '1D' || timeframe === '5D';
+      timeframe === '1Y' ||
+      timeframe === 'D1';
+    const isIntraday =
+      timeframe === '1D' ||
+      timeframe === '5D' ||
+      timeframe === 'M15' ||
+      timeframe === 'H1' ||
+      timeframe === 'H4';
     const isLongTerm =
-      timeframe === '3Y' || timeframe === '5Y' || timeframe === '10Y' || timeframe === 'MAX';
+      timeframe === '3Y' ||
+      timeframe === '5Y' ||
+      timeframe === '10Y' ||
+      timeframe === 'MAX' ||
+      timeframe === 'W1' ||
+      timeframe === 'MN';
     const base = isDailyWindow ? dailyCandles : tfCandlesMap[timeframe] || [];
     if (!base || base.length === 0) return [];
     const dec = getAssetPriceDecimals(asset);
@@ -696,11 +762,11 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     if (cleanedBaseCandles.length === 0) return [];
     const dec = getAssetPriceDecimals(asset);
     const timeframeKind =
-      timeframe === '1D' || timeframe === '5D'
+      timeframe === '1D' || timeframe === '5D' || timeframe === 'M15' || timeframe === 'H1' || timeframe === 'H4'
         ? 'intraday'
-        : timeframe === '3Y' || timeframe === '5Y'
+        : timeframe === '3Y' || timeframe === '5Y' || timeframe === 'W1'
         ? 'weekly'
-        : timeframe === '10Y' || timeframe === 'MAX'
+        : timeframe === '10Y' || timeframe === 'MAX' || timeframe === 'MN'
         ? 'monthly'
         : 'daily';
     const maxJumpPct = asset.category === 'GOLD' ? 0.025 : 0.12;
@@ -727,20 +793,17 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const up = liveMainChangePct >= 0;
   const sig = asset.signal;
   const isForex = asset.category === 'FOREX';
+  const isLeveragedFx = isLeveragedFxInstrument(asset);
   const displaySymbol = formatAssetSymbol(asset.symbol, asset.category);
-  const fxPipSize = isForex ? asset.pipSize || getForexPipSize(asset.symbol, liveMainPrice) : 0.01;
-  const fxAtrPips = isForex ? Math.round((sig.atr14 || 0) / Math.max(0.00001, fxPipSize)) : 0;
+  const fxPipSize = isLeveragedFx ? asset.pipSize || getForexPipSize(asset.symbol, liveMainPrice) : 0.01;
+  const freshActivePlan: TimeframeTradePlan | null = useMemo(
+    () => aiReport?.timeframePlans?.[selectedHorizon] ?? null,
+    [aiReport, selectedHorizon]
+  );
 
-  const freshActivePlan: TimeframeTradePlan | null = useMemo(() => {
-    return aiReport?.timeframePlans?.[selectedHorizon] ?? null;
-  }, [aiReport, selectedHorizon]);
-
-  // Persistent Single-Source-of-Truth Locked AI Plan:
-  // NEVER locks fallback scanner data; locks ONLY real candle-computed `aiReport` plans.
   const lastForceNonceRef = useRef<number>(0);
   const lockedPlanBundle = useMemo(() => {
     const force = planRefreshNonce > lastForceNonceRef.current;
-    if (force) lastForceNonceRef.current = planRefreshNonce;
     return resolveLockedAIPlan({
       assetId: asset.id,
       horizon: selectedHorizon,
@@ -750,6 +813,15 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       forceRefresh: force,
     });
   }, [asset.id, asset.category, selectedHorizon, liveMainPrice, freshActivePlan, planRefreshNonce]);
+
+  useEffect(() => {
+    if (planRefreshNonce > lastForceNonceRef.current) {
+      lastForceNonceRef.current = planRefreshNonce;
+    }
+    if (lockedPlanBundle?.needsPersist && lockedPlanBundle.record) {
+      persistLockedAIPlan(lockedPlanBundle.record);
+    }
+  }, [lockedPlanBundle, planRefreshNonce]);
 
   const activePlan: TimeframeTradePlan | null = lockedPlanBundle?.record.plan ?? null;
 
@@ -773,6 +845,10 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
     };
   }, [sig, aiReport, activePlan]);
 
+  const fxAtrPips = isLeveragedFx
+    ? Math.round((effectiveSig.atr14 || 0) / Math.max(0.00001, fxPipSize))
+    : 0;
+
   const planEntryRef = useMemo(() => {
     if (!activePlan) return liveMainPrice;
     return activePlan.action === 'ENTRY'
@@ -781,12 +857,12 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   }, [activePlan, liveMainPrice]);
 
   const planTp1Pips =
-    isForex && activePlan
-      ? Math.max(0, Math.round((activePlan.takeProfit1 - planEntryRef) / Math.max(0.00001, fxPipSize)))
+    isLeveragedFx && activePlan
+      ? Math.max(0, Math.round(Math.abs(activePlan.takeProfit1 - planEntryRef) / Math.max(0.00001, fxPipSize)))
       : 0;
   const planSlPips =
-    isForex && activePlan
-      ? Math.max(0, Math.round((planEntryRef - activePlan.stopLoss) / Math.max(0.00001, fxPipSize)))
+    isLeveragedFx && activePlan
+      ? Math.max(0, Math.round(Math.abs(planEntryRef - activePlan.stopLoss) / Math.max(0.00001, fxPipSize)))
       : 0;
 
   const myCostVal = savedCost && savedCost > 0 ? savedCost : null;
@@ -798,7 +874,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   // Position sizing math synced 100% with activePlan's unified entry reference (zero Baht vs % mismatch!)
   const budgetTHBNum = Math.max(0, parseFloat(planBudgetTHB) || 0);
   const fxSizing = useMemo(() => {
-    if (!isForex || !activePlan) return null;
+    if (!isLeveragedFx || !activePlan) return null;
     const slPipsDist = Math.max(
       5,
       Math.round(Math.abs(planEntryRef - activePlan.stopLoss) / Math.max(0.00001, fxPipSize))
@@ -821,9 +897,10 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       riskPct: fxRiskPct,
       leverage: fxLeverage,
       splitOrders: fxSplitOrders,
+      direction: activePlan.direction,
     });
   }, [
-    isForex,
+    isLeveragedFx,
     activePlan,
     planEntryRef,
     liveMainPrice,
@@ -1046,6 +1123,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   }, [
     aiReport,
     effectiveSig,
+    liveMainPrice,
     isForex,
     fxAtrPips,
     mPe,
@@ -1311,6 +1389,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               asset={asset}
               candles={activeCandles}
               activePlan={activePlan ?? undefined}
+              aiReport={aiReport}
               lockedPlanRecord={lockedPlanBundle?.record ?? null}
               planLiveStatus={lockedPlanBundle?.liveStatus}
               planStatusLabel={lockedPlanBundle?.statusLabelThai}
@@ -1338,7 +1417,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
             />
           </motion.section>
 
-          {isForex && <ForexMarketZonesBar compact />}
+          {isLeveragedFx && <ForexMarketZonesBar compact />}
         </div>
 
         {/* ════════════════════════════════════════════════════════════════
@@ -1357,8 +1436,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                 <div className="inline-grid grid-cols-2 p-1 rounded-2xl bg-[#F4F6FA] border border-[#EAEEF4]">
                   {(
                     [
-                      { id: 'PLAN' as const, label: 'แผนเทรด AI', icon: Sparkles },
-                      { id: 'SIZER' as const, label: isForex ? 'คำนวณ Lot' : 'คำนวณงบ', icon: Calculator },
+                      { id: 'PLAN' as const, label: isLeveragedFx ? 'แผน FX AI' : 'แผนเทรด AI', icon: Sparkles },
+                      { id: 'SIZER' as const, label: isLeveragedFx ? 'คำนวณ Lot' : 'คำนวณงบ', icon: Calculator },
                     ]
                   ).map((t) => {
                     const active = heroRightTab === t.id;
@@ -1448,7 +1527,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                   </div>
                 ) : (
                   <span className="text-xs font-black text-[#008531] bg-[#E8FBF0] px-2.5 py-1 rounded-full tabular-nums shrink-0">
-                    {isForex && fxSizing
+                    {isLeveragedFx && fxSizing
                       ? `${fxSizing.totalLots.toFixed(2)} Lot`
                       : `${formatShares(estShares)} ${
                           asset.category === 'CRYPTO'
@@ -1510,7 +1589,17 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                                   isSelected ? 'text-white/70' : 'text-[#94A3B8]'
                                 }`}
                               >
-                                {h === 'SHORT' ? '1D–1M' : h === 'MEDIUM' ? '3M–1Y' : '3Y+'}
+                                {isLeveragedFx
+                                  ? h === 'SHORT'
+                                    ? 'M15–H1'
+                                    : h === 'MEDIUM'
+                                    ? 'H4–D1'
+                                    : 'D1–W1'
+                                  : h === 'SHORT'
+                                  ? '1D–1M'
+                                  : h === 'MEDIUM'
+                                  ? '3M–1Y'
+                                  : '3Y+'}
                               </span>
                             </button>
                           );
@@ -1548,11 +1637,33 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                             )}
                           </div>
                           <div className="min-w-0">
+                            {aiReport?.engineDomain === 'FOREX_LEVERAGED' && (
+                              <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                                <span className="px-1.5 py-0.5 rounded-md bg-[#111111] text-[#5DF591] text-[9px] font-black tracking-wide uppercase">
+                                  FOREX LEVERAGED AI
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black ${
+                                    activePlan.direction === 'SHORT'
+                                      ? 'bg-[#FFE4E8] text-[#BE123C]'
+                                      : activePlan.direction === 'LONG'
+                                      ? 'bg-[#DCFCE7] text-[#008531]'
+                                      : 'bg-[#FEF3C7] text-[#B45309]'
+                                  }`}
+                                >
+                                  {activePlan.direction === 'SHORT'
+                                    ? 'ฝั่ง SELL (Short)'
+                                    : activePlan.direction === 'LONG'
+                                    ? 'ฝั่ง BUY (Long)'
+                                    : 'รอทิศทาง (Neutral)'}
+                                </span>
+                              </div>
+                            )}
                             <div className="text-sm font-black text-[#111111] truncate">
                               {activePlan.actionLabelThai}
                             </div>
                             <div className="text-[11px] font-semibold text-[#64748B] truncate">
-                              {activePlan.strategyTagThai || activePlan.trendThai}
+                              {activePlan.sessionQualityThai || activePlan.strategyTagThai || activePlan.trendThai}
                             </div>
                           </div>
                         </div>
@@ -1573,12 +1684,12 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                         </span>
                       </div>
 
-                      {(activePlan.winRatePct != null || activePlan.suggestedAllocPct != null) && (
+                      {(activePlan.winRatePct != null || activePlan.suggestedAllocPct != null || activePlan.recommendedRiskPct != null) && (
                         <div className="flex items-center justify-between gap-1.5 flex-wrap pt-1.5 border-t border-black/5 text-[10px] font-extrabold tabular-nums">
                           {activePlan.winRatePct != null && (
                             <span
                               title={`สถิติ Backtest ย้อนหลัง (${activePlan.backtestTrades || 0} สัญญาณ)`}
-                              className="px-2 py-0.5 rounded-full bg-white/85 text-[#111111]"
+                              className="px-2.5 py-0.5 rounded-full bg-white/95 border border-black/10 text-[#111111]"
                             >
                               โอกาสชนะ {activePlan.winRatePct}%
                               {activePlan.expectancyR != null && (
@@ -1595,12 +1706,16 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                               )}
                             </span>
                           )}
-                          {activePlan.suggestedAllocPct != null && (
+                          {(activePlan.recommendedRiskPct != null || activePlan.suggestedAllocPct != null) && (
                             <span
                               title={activePlan.riskMultiplierNoteThai}
-                              className="px-2 py-0.5 rounded-full bg-white/85 text-[#475569]"
+                              className="px-2.5 py-0.5 rounded-full bg-white/95 border border-black/10 text-[#475569]"
                             >
-                              {activePlan.suggestedAllocPct > 0
+                              {activePlan.recommendedRiskPct != null
+                                ? activePlan.recommendedRiskPct > 0
+                                  ? `คุม Risk ${activePlan.recommendedRiskPct}%/ไม้`
+                                  : 'งดเปิด Leverage (ถือเงินสด)'
+                                : activePlan.suggestedAllocPct && activePlan.suggestedAllocPct > 0
                                 ? `สัดส่วนแนะนำ ${activePlan.suggestedAllocPct}% พอร์ต`
                                 : 'แนะถือเงินสด / ชะลอ'}
                             </span>
@@ -1619,6 +1734,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                         entryHigh={activePlan.entryHigh}
                         tp1={activePlan.takeProfit1}
                         tp2={activePlan.takeProfit2}
+                        direction={activePlan.direction}
                       />
                     </div>
 
@@ -1628,7 +1744,13 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                         <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#B45309]">
                           <Target className="w-3 h-3 shrink-0" />
                           <span className="truncate">
-                            {activePlan.action === 'EXIT' ? 'แนวรับเฝ้าระวัง' : 'โซนเข้าซื้อ'}
+                            {activePlan.direction === 'SHORT'
+                              ? activePlan.action === 'ENTRY'
+                                ? 'โซนเข้า SELL'
+                                : 'โซนดัก SELL'
+                              : activePlan.action === 'EXIT'
+                              ? 'แนวรับเฝ้าระวัง'
+                              : 'โซนเข้าซื้อ'}
                           </span>
                         </div>
                         <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
@@ -1643,14 +1765,18 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                         <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#009939]">
                           <TrendingUp className="w-3 h-3 shrink-0" />
                           <span className="truncate">
-                            {activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าทำกำไร'}
+                            {activePlan.direction === 'SHORT'
+                              ? 'เป้ากำไร SELL'
+                              : activePlan.action === 'EXIT'
+                              ? 'แนวต้านรีบาวด์'
+                              : 'เป้าทำกำไร'}
                           </span>
                         </div>
                         <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
                           {formatAssetPrice(activePlan.takeProfit1, asset)}
                         </div>
                         <div className="text-[10px] font-bold text-[#0284C7] tabular-nums truncate">
-                          {isForex ? `+${planTp1Pips}p • ` : 'ถัดไป '}
+                          {isLeveragedFx ? `+${planTp1Pips}p • ` : 'ถัดไป '}
                           {formatAssetPrice(activePlan.takeProfit2, asset)}
                         </div>
                       </div>
@@ -1658,13 +1784,15 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                       <div className="rounded-2xl bg-[#FFF6F7] border border-[#FECDD3] p-2.5 min-w-0">
                         <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#E11D48]">
                           <ShieldAlert className="w-3 h-3 shrink-0" />
-                          <span className="truncate">ตัดขาดทุน</span>
+                          <span className="truncate">
+                            {activePlan.direction === 'SHORT' ? 'ตัดขาดทุน (บน)' : 'ตัดขาดทุน'}
+                          </span>
                         </div>
                         <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
                           {formatAssetPrice(activePlan.stopLoss, asset)}
                         </div>
                         <div className="text-[10px] font-bold text-[#E11D48] tabular-nums truncate">
-                          {isForex ? `-${planSlPips} pips` : activePlan.timeframeHint}
+                          {isLeveragedFx ? `-${planSlPips} pips` : activePlan.timeframeHint}
                         </div>
                       </div>
                     </div>
@@ -1715,9 +1843,58 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                         )}
                       </AnimatePresence>
                     </div>
+
+                    {/* Forex Independent 6-Point Plan Auditor ("ตัวรีเช็คแผน AI") */}
+                    {aiReport?.engineDomain === 'FOREX_LEVERAGED' && activePlan.planAudit && (
+                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-[#111111]">
+                            <CheckCircle2
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                activePlan.planAudit.status === 'APPROVED'
+                                  ? 'text-[#00B843]'
+                                  : activePlan.planAudit.status === 'REFINED'
+                                  ? 'text-[#D97706]'
+                                  : 'text-[#E11D48]'
+                              }`}
+                            />
+                            <span>ตัวรีเช็คแผน AI (Plan Auditor)</span>
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                              activePlan.planAudit.status === 'APPROVED'
+                                ? 'bg-[#EEFCF3] text-[#008531]'
+                                : activePlan.planAudit.status === 'REFINED'
+                                ? 'bg-[#FFF9EB] text-[#B45309]'
+                                : 'bg-[#FFF1F3] text-[#E11D48]'
+                            }`}
+                          >
+                            ผ่าน {activePlan.planAudit.passedCount}/{activePlan.planAudit.totalCount} • EV{' '}
+                            {activePlan.planAudit.estimatedEvR >= 0 ? '+' : ''}
+                            {activePlan.planAudit.estimatedEvR}R
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                          {activePlan.planAudit.checks.map((chk, cIdx) => (
+                            <div
+                              key={cIdx}
+                              title={chk.noteThai}
+                              className="flex items-center gap-1.5 px-2 py-1 rounded-xl bg-white border border-[#EAEEF4] min-w-0"
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  chk.passed ? 'bg-[#00C853]' : 'bg-[#F59E0B]'
+                                }`}
+                              />
+                              <span className="truncate font-bold text-[#475569]">{chk.noteThai}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )
-              ) : isForex && fxSizing ? (
+              ) : isLeveragedFx && fxSizing ? (
                 <div className="space-y-3">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] font-bold text-[#64748B]">
@@ -2172,7 +2349,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               </span>
               <span className="text-[#009939] font-black tabular-nums">
                 {heroRightTab === 'PLAN'
-                  ? isForex && fxSizing
+                  ? isLeveragedFx && fxSizing
                     ? `${fxSizing.totalLots.toFixed(2)} Lot →`
                     : `${formatShares(estShares)} หน่วย →`
                   : 'ดูแผน AI →'}
@@ -2802,6 +2979,31 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                         <span>{pat}</span>
                       </span>
                     ))}
+                  </div>
+                )}
+
+                {/* Dedicated Forex Technical Pillars: SMC / EMA / Divergence / Fibonacci / Patterns / News / Shock */}
+                {aiReport?.engineDomain === 'FOREX_LEVERAGED' && aiReport.fxConfluenceSummary && (
+                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2 text-[11px]">
+                    <div className="font-black text-[#111111] flex items-center gap-1.5">
+                      <Compass className="w-3.5 h-3.5 text-[#00B843]" />
+                      <span>โครงสร้าง FOREX AI (SMC • EMA • Divergence • Fibonacci • Pattern • ข่าว)</span>
+                    </div>
+                    {aiReport.fxConfluenceSummary.shockAlertThai && (
+                      <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-2.5 py-1.5 text-[10.5px] font-black text-[#BE123C]">
+                        {aiReport.fxConfluenceSummary.shockAlertThai}
+                      </div>
+                    )}
+                    <div className="space-y-1.5 text-[#475569] font-semibold">
+                      {aiReport.fxConfluenceSummary.smcThai && (
+                        <div><strong className="text-[#4338CA]">SMC (OB/FVG/Zone):</strong> {aiReport.fxConfluenceSummary.smcThai}</div>
+                      )}
+                      <div><strong className="text-[#111111]">EMA Stack:</strong> {aiReport.fxConfluenceSummary.emaStackThai}</div>
+                      <div><strong className="text-[#111111]">Divergence:</strong> {aiReport.fxConfluenceSummary.divergenceThai}</div>
+                      <div><strong className="text-[#111111]">Fibonacci:</strong> {aiReport.fxConfluenceSummary.fibonacciThai}</div>
+                      <div><strong className="text-[#111111]">Chart Pattern:</strong> {aiReport.fxConfluenceSummary.patternThai}</div>
+                      <div><strong className="text-[#111111]">ข่าวคู่เงิน/มหภาค:</strong> {aiReport.fxConfluenceSummary.newsBiasThai}</div>
+                    </div>
                   </div>
                 )}
 

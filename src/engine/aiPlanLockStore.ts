@@ -1,4 +1,5 @@
 import type { AssetCategory, TimeframeTradePlan, TradeHorizon } from '../types';
+import { isLeveragedFxInstrument } from './forexAiEngine';
 
 export type LockedPlanLiveStatus =
   | 'WAITING_ENTRY'
@@ -22,8 +23,8 @@ export interface LockedAIPlanRecord {
   tp2HitAt: number | null;
 }
 
-// v3 key upgrades locked plans cleanly to Quantum V3 multi-horizon output
-const STORAGE_KEY = 'kairo_locked_ai_plans_v3';
+// v7 key fixes SHORT invalidation/TP2 status checks, direction flip, and FX/Metal tolerance
+const STORAGE_KEY = 'kairo_locked_ai_plans_v7';
 const THAI_MONTHS_SHORT = [
   'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
   'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.',
@@ -83,6 +84,7 @@ export function resolveLockedAIPlan(params: {
   assetId: string;
   horizon: TradeHorizon;
   category: AssetCategory;
+  symbol?: string;
   livePrice: number;
   freshPlan: TimeframeTradePlan | null;
   forceRefresh?: boolean;
@@ -90,8 +92,9 @@ export function resolveLockedAIPlan(params: {
   record: LockedAIPlanRecord;
   liveStatus: LockedPlanLiveStatus;
   statusLabelThai: string;
+  needsPersist?: boolean;
 } | null {
-  const { assetId, horizon, category, livePrice, freshPlan, forceRefresh = false } = params;
+  const { assetId, horizon, category, symbol, livePrice, freshPlan, forceRefresh = false } = params;
   if (!freshPlan) return null;
 
   const key = `${assetId}::${horizon}`;
@@ -99,24 +102,47 @@ export function resolveLockedAIPlan(params: {
   const all = readAllLocked();
   const existing = all[key];
 
-  const isForex = category === 'FOREX';
-  const slNoiseMult = isForex ? 0.998 : 0.992;
-  const slHardBreakMult = isForex ? 0.992 : 0.965;
-  const tp2DoneMult = isForex ? 1.012 : 1.06;
+  const isFxSpot = isLeveragedFxInstrument({ category, symbol: symbol || assetId });
+  const slNoiseRatio = isFxSpot ? 0.002 : 0.008;
+  const slHardBreakRatio = isFxSpot ? 0.008 : 0.035;
+  const tp2DoneRatio = isFxSpot ? 0.012 : 0.06;
   const sustainedBreakMs = 20 * 60 * 1000;
 
-  let record = existing;
+  let record: LockedAIPlanRecord | undefined = existing ? { ...existing } : undefined;
   let shouldReplace = !existing || forceRefresh;
+  let needsPersist = false;
   let reviseReason: string | null = forceRefresh ? 'อัปเดตแผนใหม่ตามคำสั่งผู้ใช้' : null;
+
+  const isPlanShort = (plan: TimeframeTradePlan) =>
+    plan.direction === 'SHORT' ||
+    (plan.direction !== 'LONG' && plan.stopLoss > plan.entryHigh && plan.takeProfit1 < plan.entryLow);
 
   if (existing && !forceRefresh && livePrice > 0) {
     const p = existing.plan;
+    const isShort = isPlanShort(p);
     const ageMs = now - existing.createdAt;
     const maxAgeMs = getMaxAgeMs(horizon);
     const regimeReversed =
       (p.action === 'ENTRY' && freshPlan.action === 'EXIT') ||
       (p.action === 'EXIT' && freshPlan.action === 'ENTRY') ||
+      (p.direction && freshPlan.direction && p.direction !== freshPlan.direction) ||
       Math.abs((freshPlan.convictionScore || 0) - (p.convictionScore || 0)) >= 18;
+
+    const slHardBroken =
+      p.stopLoss > 0 &&
+      (isShort
+        ? livePrice > p.stopLoss * (1 + slHardBreakRatio)
+        : livePrice < p.stopLoss * (1 - slHardBreakRatio));
+    const slNoiseBroken =
+      p.stopLoss > 0 &&
+      (isShort
+        ? livePrice > p.stopLoss * (1 + slNoiseRatio)
+        : livePrice < p.stopLoss * (1 - slNoiseRatio));
+    const tp2Exceeded =
+      p.takeProfit2 > 0 &&
+      (isShort
+        ? livePrice < p.takeProfit2 * (1 - tp2DoneRatio)
+        : livePrice > p.takeProfit2 * (1 + tp2DoneRatio));
 
     if (ageMs > maxAgeMs) {
       shouldReplace = true;
@@ -124,25 +150,23 @@ export function resolveLockedAIPlan(params: {
     } else if (regimeReversed) {
       shouldReplace = true;
       reviseReason = 'ทิศทางโครงสร้างตลาดเปลี่ยนชัดเจน AI จึงปรับแผนให้ตรงสถานการณ์จริง';
-    } else if (p.stopLoss > 0 && livePrice < p.stopLoss * slHardBreakMult) {
+    } else if (slHardBroken) {
       shouldReplace = true;
-      reviseReason = 'ราคาหลุดแนวตัดขาดทุนชัดเจน AI จึงปรับแผนใหม่';
-    } else if (p.stopLoss > 0 && livePrice < p.stopLoss * slNoiseMult) {
+      reviseReason = 'ราคาข้ามแนวตัดขาดทุนชัดเจน AI จึงปรับแผนใหม่';
+    } else if (slNoiseBroken) {
       if (!existing.invalidatedSince) {
-        existing.invalidatedSince = now;
-        all[key] = existing;
-        writeAllLocked(all);
+        record!.invalidatedSince = now;
+        needsPersist = true;
       } else if (now - existing.invalidatedSince >= sustainedBreakMs) {
         shouldReplace = true;
-        reviseReason = 'ราคาหลุดแนว SL ต่อเนื่องกว่า 20 นาที AI จึงออกแผนใหม่';
+        reviseReason = 'ราคาทะลุแนว SL ต่อเนื่องกว่า 20 นาที AI จึงออกแผนใหม่';
       }
     } else {
       if (existing.invalidatedSince) {
-        existing.invalidatedSince = null;
-        all[key] = existing;
-        writeAllLocked(all);
+        record!.invalidatedSince = null;
+        needsPersist = true;
       }
-      if (p.takeProfit2 > 0 && livePrice > p.takeProfit2 * tp2DoneMult) {
+      if (tp2Exceeded) {
         shouldReplace = true;
         reviseReason = 'แผนเดิมถึงเป้า TP2 แล้ว AI จึงวางแผนรอบใหม่ให้';
       }
@@ -164,52 +188,71 @@ export function resolveLockedAIPlan(params: {
       tp1HitAt: null,
       tp2HitAt: null,
     };
-    all[key] = record;
-    writeAllLocked(all);
+    needsPersist = true;
   } else if (record) {
-    let dirty = false;
-    if (record.plan.takeProfit1 > 0 && livePrice >= record.plan.takeProfit1 && !record.tp1HitAt) {
+    const p = record.plan;
+    const isShort = isPlanShort(p);
+    const tp1Hit = p.takeProfit1 > 0 && (isShort ? livePrice <= p.takeProfit1 : livePrice >= p.takeProfit1);
+    const tp2Hit = p.takeProfit2 > 0 && (isShort ? livePrice <= p.takeProfit2 : livePrice >= p.takeProfit2);
+    if (tp1Hit && !record.tp1HitAt) {
       record.tp1HitAt = now;
-      dirty = true;
+      needsPersist = true;
     }
-    if (record.plan.takeProfit2 > 0 && livePrice >= record.plan.takeProfit2 && !record.tp2HitAt) {
+    if (tp2Hit && !record.tp2HitAt) {
       record.tp2HitAt = now;
-      dirty = true;
-    }
-    if (dirty) {
-      all[key] = record;
-      writeAllLocked(all);
+      needsPersist = true;
     }
   }
 
   const locked = record!;
   const p = locked.plan;
+  const isShort = isPlanShort(p);
 
   let liveStatus: LockedPlanLiveStatus = 'WAITING_ENTRY';
-  let statusLabelThai = 'รอราคาย่อเข้าโซนรับ';
+  let statusLabelThai = isShort ? 'รอราคาเด้งเข้าโซน SELL' : 'รอราคาย่อเข้าโซนรับ';
+
+  const tp1HitNow = p.takeProfit1 > 0 && (isShort ? livePrice <= p.takeProfit1 : livePrice >= p.takeProfit1);
+  const tp2HitNow = p.takeProfit2 > 0 && (isShort ? livePrice <= p.takeProfit2 : livePrice >= p.takeProfit2);
+  const nearSl =
+    p.stopLoss > 0 &&
+    (isShort ? livePrice >= p.stopLoss * 0.994 : livePrice <= p.stopLoss * 1.006);
+  const pastEntryWrongSide = isShort ? livePrice > p.entryHigh : livePrice < p.entryLow;
 
   if (p.action === 'EXIT') {
     liveStatus = 'WATCH_SL';
-    statusLabelThai = 'แนวโน้มอ่อนแรง • ชะลอเข้าซื้อ';
-  } else if (locked.tp2HitAt || (p.takeProfit2 > 0 && livePrice >= p.takeProfit2)) {
+    statusLabelThai = 'โครงสร้างไม่ชัด • ชะลอเข้าเทรด';
+  } else if (locked.tp2HitAt || tp2HitNow) {
     liveStatus = 'TP2_HIT';
     statusLabelThai = 'ถึงเป้าหลัก TP2 แล้ว';
-  } else if (locked.tp1HitAt || (p.takeProfit1 > 0 && livePrice >= p.takeProfit1)) {
+  } else if (locked.tp1HitAt || tp1HitNow) {
     liveStatus = 'TP1_HIT';
     statusLabelThai = 'ถึงเป้าทำกำไรแรกแล้ว';
-  } else if (p.stopLoss > 0 && livePrice <= p.stopLoss * 1.006) {
+  } else if (nearSl) {
     liveStatus = 'WATCH_SL';
     statusLabelThai = 'ใกล้จุดตัดขาดทุน • เฝ้าระวัง';
-  } else if (livePrice < p.entryLow) {
+  } else if (pastEntryWrongSide) {
     liveStatus = 'WATCH_SL';
-    statusLabelThai = 'ต่ำกว่าโซนรับ • ระวังหลุด SL';
+    statusLabelThai = isShort ? 'สูงกว่าโซน SELL • ระวังชน SL' : 'ต่ำกว่าโซนรับ • ระวังหลุด SL';
   } else if (livePrice >= p.entryLow && livePrice <= p.entryHigh) {
     liveStatus = 'IN_ZONE';
-    statusLabelThai = 'ราคาอยู่ในโซนเข้าซื้อ';
+    statusLabelThai = isShort ? 'ราคาอยู่ในโซนเข้า SELL' : 'ราคาอยู่ในโซนเข้าซื้อ';
   } else {
     liveStatus = 'WAITING_ENTRY';
-    statusLabelThai = p.action === 'ENTRY' ? 'เข้าซื้อได้ • ล็อกแผนไว้' : 'รอราคาย่อเข้าโซนรับ';
+    statusLabelThai =
+      p.action === 'ENTRY'
+        ? isShort
+          ? 'เข้า SELL ได้ • ล็อกแผนไว้'
+          : 'เข้าซื้อได้ • ล็อกแผนไว้'
+        : isShort
+        ? 'รอราคาเด้งเข้าโซน SELL'
+        : 'รอราคาย่อเข้าโซนรับ';
   }
 
-  return { record: locked, liveStatus, statusLabelThai };
+  return { record: locked, liveStatus, statusLabelThai, needsPersist };
+}
+
+export function persistLockedAIPlan(record: LockedAIPlanRecord): void {
+  const all = readAllLocked();
+  all[record.key] = record;
+  writeAllLocked(all);
 }
