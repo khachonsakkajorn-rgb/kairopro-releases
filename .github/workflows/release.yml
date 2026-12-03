@@ -307,11 +307,12 @@ jobs:
             "${APK_FILE:-N/A}" "${APK_SIGN:-Pending}" "${APK_SHA:-N/A}")
           gh release edit "$TAG_NAME" -R "$GITHUB_REPOSITORY" --notes "${EXISTING}${TABLE}"
 
-          # Keep GitHub Releases clean: automatically delete older releases once this release is published
-          ALL_TAGS=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName')
+          # Keep GitHub Releases clean: keep ONLY the highest semver tag (never delete a newer release!)
+          ALL_TAGS=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName' | sort -V)
+          HIGHEST_TAG=$(echo "$ALL_TAGS" | tail -n 1)
           for OLD_TAG in $ALL_TAGS; do
-            if [ "$OLD_TAG" != "$TAG_NAME" ]; then
-              echo "Pruning old release & tag: $OLD_TAG"
+            if [ "$OLD_TAG" != "$TAG_NAME" ] && [ "$OLD_TAG" != "$HIGHEST_TAG" ]; then
+              echo "Pruning old release & tag: $OLD_TAG (keeping $TAG_NAME / highest $HIGHEST_TAG)"
               gh release delete "$OLD_TAG" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
             fi
           done
