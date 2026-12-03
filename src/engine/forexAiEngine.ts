@@ -1067,6 +1067,8 @@ function auditAndRefineForexPlan(params: {
   isSuddenShock: boolean;
   isPureChop: boolean;
   isOverextended: boolean;
+  isIntoWall?: boolean;
+  wallNoteThai?: string;
   rPx: (v: number) => number;
 }): {
   action: SignalAction;
@@ -1226,9 +1228,9 @@ function auditAndRefineForexPlan(params: {
     noteThai: `R:R ${rr}x • Expectancy ${estimatedEvR >= 0 ? '+' : ''}${estimatedEvR}R`,
   });
 
-  // 5) Anti-Chase Distance Check (relative to EMA21 & Overextension)
+  // 5) Anti-Chase & Support/Resistance Wall Check
   const emaDistAtr = safeAtr > 0 ? Math.abs(price - params.ema21) / safeAtr : 0;
-  const noChaseOk = !params.isOverextended && emaDistAtr <= 1.95;
+  const noChaseOk = !params.isOverextended && !params.isIntoWall && emaDistAtr <= 1.95;
   if (action === 'ENTRY' && !noChaseOk) {
     action = 'WAIT';
     refined = true;
@@ -1236,7 +1238,11 @@ function auditAndRefineForexPlan(params: {
   checks.push({
     label: 'จังหวะเข้าไม่ไล่ราคา (Anti-Chase)',
     passed: noChaseOk,
-    noteThai: noChaseOk ? 'ใกล้จุดเข้าได้เปรียบ (EMA21 / Fib)' : 'ราคาวิ่งห่างเส้น EMA21 มากไป — รอ Limit',
+    noteThai: params.isIntoWall
+      ? params.wallNoteThai || 'ราคาชนแนวรับ/แนวต้านสำคัญ — ห้ามไล่สวน รอ Limit โซนได้เปรียบ'
+      : noChaseOk
+      ? 'ใกล้จุดเข้าได้เปรียบ (EMA21 / Fib / Zone)'
+      : 'ราคาวิ่งห่างเส้น EMA21 มากไป — รอ Limit',
   });
 
   // 6) Market Session, Sudden Shock & Regime Liquidity Check
@@ -1570,13 +1576,25 @@ export function runDedicatedForexAIAnalyst(payload: {
     regimeLabelThai = `แกว่งออกข้างไร้ทิศทาง (CHOP ${chop14.toFixed(0)} — ห้ามไล่ Breakout)`;
   }
 
-  // Structural supports & resistances
+  // Structural supports & resistances + true Buy-at-Support / Sell-at-Resistance Location Awareness
   const nearestSup = struct.swingSupports[0] || Math.min(low20, bbLower, price - safeAtr * 1.5);
   const deeperSup = struct.swingSupports[1] || Math.max(minFloor, nearestSup - safeAtr * 1.65);
   const nearestRes = struct.swingResistances[0] || Math.max(high20, bbUpper, price + safeAtr * 1.5);
   const higherRes = struct.swingResistances[1] || nearestRes + safeAtr * 1.65;
 
-  // Signed Bias per horizon combining ALL 6 pillars: EMA Stack, Divergence, Fibonacci, Patterns, ADX/Momentum, Macro News & Carry
+  const atSupportOrDemand =
+    price <= nearestSup + safeAtr * 0.65 ||
+    (smcRes.demandZone !== null &&
+      price >= smcRes.demandZone[0] - safeAtr * 0.35 &&
+      price <= smcRes.demandZone[1] + safeAtr * 0.45);
+  const atResistanceOrSupply =
+    price >= nearestRes - safeAtr * 0.65 ||
+    (smcRes.supplyZone !== null &&
+      price >= smcRes.supplyZone[0] - safeAtr * 0.45 &&
+      price <= smcRes.supplyZone[1] + safeAtr * 0.35);
+
+  // Signed Bias per horizon combining ALL Pillars + Support/Resistance Location Logic:
+  // Rule: At Support/Demand favor BUY (or block immediate SELL into floor); at Resistance/Supply favor SELL (or block immediate BUY into ceiling)
   const computeHorizonSignals = (horizon: TradeHorizon, fib: FxFibonacciResult | null) => {
     let b = 0;
     let bullEdges = 0;
@@ -1650,6 +1668,64 @@ export function runDedicatedForexAIAnalyst(payload: {
     if (macroDelta >= 5) bullEdges++;
     else if (macroDelta <= -5) bearEdges++;
 
+    // Pillar 7: True Location-First Support/Resistance Rules:
+    //  - At Support/Demand + Bounce/Reversal signs (without runaway crash) -> Plan BUY at Support!
+    //  - At Support/Demand during strong bearish crash -> Block SELL at floor, wait for bounce to Resistance.
+    //  - At Resistance/Supply + Rejection/Overbought signs (without runaway breakout) -> Plan SELL at Resistance!
+    //  - At Resistance/Supply during strong bullish rally -> Block BUY at ceiling, wait for pullback to Support.
+    if (atSupportOrDemand && !atResistanceOrSupply) {
+      const strongBearTrend =
+        adxData.adx >= 26 &&
+        adxData.minusDi > adxData.plusDi + 4 &&
+        emaSys.stack === 'DEATH_STACK';
+      const hasBullConfirm =
+        divRes.regularBull ||
+        divRes.hiddenBull ||
+        rsi14 <= 46 ||
+        paBias > 0 ||
+        Boolean(smcRes.bullishOB && price >= smcRes.bullishOB[0] - safeAtr * 0.2) ||
+        Boolean(fib && fib.impulseDirection === 'UP' && fib.inRetracementZone);
+      const holdingAboveFloor = price >= nearestSup - safeAtr * 0.25;
+
+      if (holdingAboveFloor && (!strongBearTrend || (divRes.regularBull && paBias > 0))) {
+        const bounceScore =
+          (hasBullConfirm ? 26 : 16) +
+          (divRes.regularBull ? 10 : 0) +
+          (paBias > 0 ? 6 : 0) +
+          (rsi14 <= 42 ? 6 : 0);
+        b = Math.max(b + 20, bounceScore);
+        bullEdges = Math.max(bullEdges + 1, hasBullConfirm ? 3 : 2);
+      } else if (b < 0) {
+        // Strong crash at floor: keep bearish macro WAIT plan up at resistance (never chase SELL at floor)
+        b *= 0.65;
+      }
+    } else if (atResistanceOrSupply && !atSupportOrDemand) {
+      const strongBullTrend =
+        adxData.adx >= 26 &&
+        adxData.plusDi > adxData.minusDi + 4 &&
+        emaSys.stack === 'GOLDEN_STACK';
+      const hasBearConfirm =
+        divRes.regularBear ||
+        divRes.hiddenBear ||
+        rsi14 >= 54 ||
+        paBias < 0 ||
+        Boolean(smcRes.bearishOB && price <= smcRes.bearishOB[1] + safeAtr * 0.2) ||
+        Boolean(fib && fib.impulseDirection === 'DOWN' && fib.inRetracementZone);
+      const holdingBelowCeiling = price <= nearestRes + safeAtr * 0.25;
+
+      if (holdingBelowCeiling && (!strongBullTrend || (divRes.regularBear && paBias < 0))) {
+        const rejScore =
+          (hasBearConfirm ? 26 : 16) +
+          (divRes.regularBear ? 10 : 0) +
+          (paBias < 0 ? 6 : 0) +
+          (rsi14 >= 58 ? 6 : 0);
+        b = Math.min(b - 20, -rejScore);
+        bearEdges = Math.max(bearEdges + 1, hasBearConfirm ? 3 : 2);
+      } else if (b > 0) {
+        b *= 0.65;
+      }
+    }
+
     // Anti-stretch dampener
     const emaAnchor = horizon === 'SHORT' ? emaSys.ema8 : horizon === 'MEDIUM' ? emaSys.ema21 : emaSys.ema50;
     const extAtr = safeAtr > 0 ? (price - emaAnchor) / safeAtr : 0;
@@ -1680,8 +1756,19 @@ export function runDedicatedForexAIAnalyst(payload: {
     const minRrTarget = horizon === 'SHORT' ? 1.88 : horizon === 'MEDIUM' ? 2.05 : 2.35;
     const emaAnchor = horizon === 'SHORT' ? emaSys.ema21 : horizon === 'MEDIUM' ? emaSys.ema21 : emaSys.ema50;
 
-    const overextendedLong = direction === 'LONG' && (zShort >= 1.65 || rsi14 >= 68 || extAtr >= 1.65);
-    const overextendedShort = direction === 'SHORT' && (zShort <= -1.65 || rsi14 <= 32 || extAtr <= -1.65);
+    const overextendedLong =
+      direction === 'LONG' && (zShort >= 1.65 || rsi14 >= 68 || extAtr >= 1.65 || (atResistanceOrSupply && !atSupportOrDemand));
+    const overextendedShort =
+      direction === 'SHORT' && (zShort <= -1.65 || rsi14 <= 32 || extAtr <= -1.65 || (atSupportOrDemand && !atResistanceOrSupply));
+    const isIntoWall =
+      (direction === 'SHORT' && atSupportOrDemand && !atResistanceOrSupply) ||
+      (direction === 'LONG' && atResistanceOrSupply && !atSupportOrDemand);
+    const wallNoteThai =
+      direction === 'SHORT' && atSupportOrDemand
+        ? 'ราคาอยู่ชิดแนวรับ/Demand — ห้ามไล่ SELL ที่พื้น รอเด้งขึ้นต้านก่อน'
+        : direction === 'LONG' && atResistanceOrSupply
+        ? 'ราคาอยู่ชิดแนวต้าน/Supply — ห้ามไล่ BUY ชนเพดาน รอย่อลงแนวรับก่อน'
+        : undefined;
     const isPureChop = chop14 >= 63 && adxData.adx < 17;
 
     // Pick pattern invalidation matching trade direction
@@ -1845,6 +1932,8 @@ export function runDedicatedForexAIAnalyst(payload: {
       isSuddenShock: smcRes.isSuddenShock,
       isPureChop,
       isOverextended: overextendedLong || overextendedShort,
+      isIntoWall,
+      wallNoteThai,
       rPx,
     });
 
@@ -2272,6 +2361,27 @@ export function computeFastForexSignalFromTVRow(d: any[], decimals = 2): Technic
     bias -= 6;
   }
 
+  // Location Awareness on Fast Scanner: Buy near Support / Sell near Resistance
+  const nearSupport = price <= support1 + atr14 * 0.65 || bbPercentB <= 18;
+  const nearResistance = price >= resistance1 - atr14 * 0.65 || bbPercentB >= 82;
+  if (nearSupport && !nearResistance) {
+    if (rsi14 <= 46 || price >= sma200) {
+      bias += 15;
+      reasons.push(`ราคาลงทดสอบแนวรับ ${support1} — ได้เปรียบวางแผนฝั่ง BUY`);
+    } else if (bias < 0) {
+      bias = Math.round(bias * 0.65);
+      reasons.push(`ราคาอยู่ชิดแนวรับ ${support1} — ห้ามไล่ SELL ที่พื้น รอเด้ง`);
+    }
+  } else if (nearResistance && !nearSupport) {
+    if (rsi14 >= 54 || price <= sma200) {
+      bias -= 15;
+      reasons.push(`ราคาขึ้นทดสอบแนวต้าน ${resistance1} — ได้เปรียบวางแผนฝั่ง SELL`);
+    } else if (bias > 0) {
+      bias = Math.round(bias * 0.65);
+      reasons.push(`ราคาอยู่ชิดแนวต้าน ${resistance1} — ห้ามไล่ BUY ชนเพดาน รอย่อ`);
+    }
+  }
+
   const isBearBias = bias <= -8;
   const absBias = Math.abs(bias);
   const convictionScore = Math.max(25, Math.min(94, Math.round(48 + absBias * 0.95)));
@@ -2337,7 +2447,7 @@ export function computeFastForexSignalFromTVRow(d: any[], decimals = 2): Technic
     shortReason = 'กรอบแคบไร้ทิศทาง (Chop)';
     headline = 'คู่เงินแกว่งออกข้างไม่มีทิศทางชัดเจน ชะลอการเปิด Leverage เพื่อรักษาทุน';
   } else if (isBearBias) {
-    const overextendedSell = rsi14 <= 34 || bbPercentB <= 12;
+    const overextendedSell = rsi14 <= 34 || bbPercentB <= 12 || (nearSupport && !nearResistance);
     const wantEntry = !overextendedSell && absBias >= 24 && convictionScore >= 66;
     let lvls = buildShortLevels(!wantEntry);
     const liveRisk = Math.max(minRisk, lvls.sl - price);
@@ -2347,14 +2457,14 @@ export function computeFastForexSignalFromTVRow(d: any[], decimals = 2): Technic
     if (wantEntry && liveRr >= 1.8) {
       action = 'ENTRY';
       actionLabel = 'เข้า SELL';
-      shortReason = `SELL ตามเทรนด์ (R:R ${liveRr.toFixed(1)}x)`;
-      headline = `โครงสร้างขาลงชัดเจนและไม่ตึงตัว พิจารณา Limit/Market SELL คุม SL เหนือ ${lvls.sl}`;
+      shortReason = nearResistance ? `ถึงแนวต้าน — เข้า SELL (R:R ${liveRr.toFixed(1)}x)` : `SELL ตามเทรนด์ (R:R ${liveRr.toFixed(1)}x)`;
+      headline = `ราคาใกล้โซนต้านและโครงสร้างขาลงหนุน พิจารณา SELL คุม SL เหนือ ${lvls.sl}`;
     } else {
       if (wantEntry) lvls = buildShortLevels(true);
       action = 'WAIT';
       actionLabel = 'รอเด้ง SELL';
-      shortReason = overextendedSell ? `RSI ${rsi14} ลงลึก — รอเด้งดัก SELL` : `รอเด้งชนโซนต้าน ${lvls.eLo}`;
-      headline = `โครงสร้างโน้มฝั่ง SELL แต่ไม่ควรไล่ขายต่ำ — รอเด้งใกล้แนวต้าน ${lvls.eLo}–${lvls.eHi}`;
+      shortReason = nearSupport ? `ชนแนวรับ — รอเด้งดัก SELL โซนต้าน` : overextendedSell ? `RSI ${rsi14} ลงลึก — รอเด้งดัก SELL` : `รอเด้งชนโซนต้าน ${lvls.eLo}`;
+      headline = `ห้ามไล่ SELL ใกล้แนวรับ — รอเด้งขึ้นโซนต้าน ${lvls.eLo}–${lvls.eHi}`;
     }
     idealEntryLow = lvls.eLo;
     idealEntryHigh = lvls.eHi;
@@ -2362,7 +2472,7 @@ export function computeFastForexSignalFromTVRow(d: any[], decimals = 2): Technic
     takeProfit1 = lvls.tp1;
     takeProfit2 = lvls.tp2;
   } else {
-    const overextendedBuy = rsi14 >= 66 || bbPercentB >= 88;
+    const overextendedBuy = rsi14 >= 66 || bbPercentB >= 88 || (nearResistance && !nearSupport);
     const wantEntry = !overextendedBuy && absBias >= 24 && convictionScore >= 66;
     let lvls = buildLongLevels(!wantEntry);
     const liveRisk = Math.max(minRisk, price - lvls.sl);
@@ -2372,14 +2482,14 @@ export function computeFastForexSignalFromTVRow(d: any[], decimals = 2): Technic
     if (wantEntry && liveRr >= 1.8) {
       action = 'ENTRY';
       actionLabel = 'เข้า BUY';
-      shortReason = `BUY ตามเทรนด์ (R:R ${liveRr.toFixed(1)}x)`;
-      headline = `โครงสร้างขาขึ้นหนุนและยังไม่แพง พิจารณาเปิด BUY คุม SL ใต้ ${lvls.sl}`;
+      shortReason = nearSupport ? `ถึงแนวรับ — เข้า BUY (R:R ${liveRr.toFixed(1)}x)` : `BUY ตามเทรนด์ (R:R ${liveRr.toFixed(1)}x)`;
+      headline = `ราคาใกล้แนวรับและองค์ประกอบหนุน พิจารณาเปิด BUY คุม SL ใต้ ${lvls.sl}`;
     } else {
       if (wantEntry) lvls = buildLongLevels(true);
       action = 'WAIT';
       actionLabel = 'รอย่อ BUY';
-      shortReason = overextendedBuy ? `RSI ${rsi14} สูง — รอย่อดัก BUY` : `รอย่อแนวรับ ${lvls.eHi}`;
-      headline = `โครงสร้างหนุนฝั่ง BUY แต่ระยะสั้นตึง — ตั้ง Limit BUY เมื่อย่อลงโซน ${lvls.eLo}–${lvls.eHi}`;
+      shortReason = nearResistance ? `ชนแนวต้าน — รอย่อดัก BUY แนวรับ` : overextendedBuy ? `RSI ${rsi14} สูง — รอย่อดัก BUY` : `รอย่อแนวรับ ${lvls.eHi}`;
+      headline = `ห้ามไล่ BUY ชนแนวต้าน — ตั้ง Limit BUY เมื่อย่อลงโซนรับ ${lvls.eLo}–${lvls.eHi}`;
     }
     idealEntryLow = lvls.eLo;
     idealEntryHigh = lvls.eHi;

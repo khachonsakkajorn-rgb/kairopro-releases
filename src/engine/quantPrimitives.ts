@@ -368,12 +368,12 @@ export function detectStructuralLevels(
 
   const swingSupports = swingLows
     .map((x) => x.val)
-    .filter((v) => v < currentPrice * 0.997)
+    .filter((v) => v <= currentPrice * 1.0005)
     .sort((a, b) => b - a);
 
   const swingResistances = swingHighs
     .map((x) => x.val)
-    .filter((v) => v > currentPrice * 1.003)
+    .filter((v) => v >= currentPrice * 0.9995)
     .sort((a, b) => a - b);
 
   return { swingSupports, swingResistances, poc, val, vah, structureBias };

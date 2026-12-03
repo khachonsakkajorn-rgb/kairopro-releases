@@ -254,6 +254,16 @@ function recalibratePlanLevelsToChartCandles(params: {
   const recentHigh = Math.max(...highs.slice(-24));
   const recentLow = Math.min(...lows.slice(-24));
 
+  // Location Anti-Chase Guard: NEVER issue immediate ENTRY SELL at floor or ENTRY BUY at ceiling
+  let safeAction: SignalAction = action;
+  if (safeAction === 'ENTRY') {
+    const intoSupportWall = direction === 'SHORT' && price <= recentLow + chartAtr * 0.5;
+    const intoResistanceWall = direction === 'LONG' && price >= recentHigh - chartAtr * 0.5;
+    if (intoSupportWall || intoResistanceWall) {
+      safeAction = 'WAIT';
+    }
+  }
+
   let eLo = localPlan.entryLow;
   let eHi = localPlan.entryHigh;
   let slV = localPlan.stopLoss;
@@ -261,7 +271,7 @@ function recalibratePlanLevelsToChartCandles(params: {
   let tp2V = localPlan.takeProfit2;
 
   const needRebuildDirection =
-    direction !== 'NEUTRAL' && localPlan.direction !== direction;
+    (direction !== 'NEUTRAL' && localPlan.direction !== direction) || safeAction !== action;
 
   if (needRebuildDirection) {
     if (direction === 'SHORT') {
@@ -269,9 +279,9 @@ function recalibratePlanLevelsToChartCandles(params: {
       const supplyMid = obBand
         ? clamp((obBand.low + obBand.high) / 2, price + minTick * 2, price + chartAtr * 1.45)
         : clamp(Math.max(price + chartAtr * 0.45, recentHigh - chartAtr * 0.2), price + minTick * 2, price + chartAtr * 1.45);
-      eLo = rPx(Math.max(minFloor, action === 'ENTRY' ? price - chartAtr * 0.12 : supplyMid - chartAtr * 0.22));
-      eHi = rPx(Math.max(eLo + minTick * 2, action === 'ENTRY' ? price + chartAtr * 0.35 : supplyMid + chartAtr * 0.24));
-      const refE = action === 'ENTRY' ? price : (eLo + eHi) / 2;
+      eLo = rPx(Math.max(minFloor, safeAction === 'ENTRY' ? price - chartAtr * 0.12 : supplyMid - chartAtr * 0.22));
+      eHi = rPx(Math.max(eLo + minTick * 2, safeAction === 'ENTRY' ? price + chartAtr * 0.35 : supplyMid + chartAtr * 0.24));
+      const refE = safeAction === 'ENTRY' ? price : (eLo + eHi) / 2;
       slV = rPx(Math.max(eHi + chartAtr * meta.slAtrMult, Math.min(eHi + chartAtr * 2.6, recentHigh + chartAtr * 0.3)));
       const riskD = Math.max(minTick, slV - refE);
       tp1V = rPx(Math.max(minFloor, refE - riskD * meta.tp1RrMin));
@@ -281,9 +291,9 @@ function recalibratePlanLevelsToChartCandles(params: {
       const demandMid = obBand
         ? clamp((obBand.low + obBand.high) / 2, Math.max(minFloor, price - chartAtr * 1.45), price - minTick * 2)
         : clamp(Math.min(price - chartAtr * 0.45, recentLow + chartAtr * 0.2), Math.max(minFloor, price - chartAtr * 1.45), price - minTick * 2);
-      eHi = rPx(Math.max(minFloor, action === 'ENTRY' ? price + chartAtr * 0.12 : demandMid + chartAtr * 0.22));
-      eLo = rPx(Math.max(minFloor, Math.min(eHi - minTick * 2, action === 'ENTRY' ? price - chartAtr * 0.35 : demandMid - chartAtr * 0.24)));
-      const refE = action === 'ENTRY' ? price : (eLo + eHi) / 2;
+      eHi = rPx(Math.max(minFloor, safeAction === 'ENTRY' ? price + chartAtr * 0.12 : demandMid + chartAtr * 0.22));
+      eLo = rPx(Math.max(minFloor, Math.min(eHi - minTick * 2, safeAction === 'ENTRY' ? price - chartAtr * 0.35 : demandMid - chartAtr * 0.24)));
+      const refE = safeAction === 'ENTRY' ? price : (eLo + eHi) / 2;
       slV = rPx(Math.max(minFloor, Math.min(eLo - chartAtr * meta.slAtrMult, Math.max(eLo - chartAtr * 2.6, recentLow - chartAtr * 0.3))));
       const riskD = Math.max(minTick, refE - slV);
       tp1V = rPx(refE + riskD * meta.tp1RrMin);
@@ -295,7 +305,7 @@ function recalibratePlanLevelsToChartCandles(params: {
     eHi = rPx(Math.max(eLo + minTick, Math.max(eLo, eHi)));
   }
 
-  const refAnchor = action === 'ENTRY' ? price : (eLo + eHi) / 2;
+  const refAnchor = safeAction === 'ENTRY' ? price : (eLo + eHi) / 2;
   const finalRisk = Math.max(minTick, Math.abs(refAnchor - slV));
   const finalReward = Math.max(0, Math.abs(tp1V - refAnchor));
   const rr = Number(clamp(finalReward / finalRisk, 0.2, 6.5).toFixed(2));
@@ -303,13 +313,13 @@ function recalibratePlanLevelsToChartCandles(params: {
   const tpPips = isFx ? Math.max(6, Math.round(Math.abs(tp1V - refAnchor) / Math.max(pipSize, 1e-6))) : 0;
 
   const actionLabelThai =
-    action === 'EXIT'
+    safeAction === 'EXIT'
       ? basePlan.actionLabelThai || 'ชะลอรอโครงสร้างชัดเจน'
       : direction === 'SHORT'
-      ? action === 'ENTRY'
+      ? safeAction === 'ENTRY'
         ? `เข้า SELL ได้ (${meta.timeframeHint})`
         : `รอเด้งดัก SELL โซนต้าน`
-      : action === 'ENTRY'
+      : safeAction === 'ENTRY'
       ? `เข้าซื้อได้ (${meta.timeframeHint})`
       : `รอย่อดักซื้อโซนรับ`;
 
@@ -319,24 +329,24 @@ function recalibratePlanLevelsToChartCandles(params: {
     : `ปรับสเกลตามความผันผวนจริงบนกรอบ ${meta.timeframeHint} (ATR ${fp(chartAtr)})`;
 
   const reasoningThai =
-    action === 'EXIT'
+    safeAction === 'EXIT'
       ? basePlan.reasoningThai
       : `แผนอิงภาพใหญ่ ${sideWord} ร่วมกับโครงสร้างย่อยกรอบ ${meta.timeframeHint}: โซนเข้า ${fp(eLo)}–${fp(eHi)} | คุม SL ${fp(slV)} | เป้าเก็บใกล้ TP1 ${fp(tp1V)} (R:R ${rr}x)`;
 
   const planStepsThai =
-    action === 'EXIT'
+    safeAction === 'EXIT'
       ? basePlan.planStepsThai
       : direction === 'SHORT'
       ? [
           `${
-            action === 'ENTRY' ? 'เปิด SELL ในโซน' : 'ตั้งรอ Sell Limit โซนเด้ง'
+            safeAction === 'ENTRY' ? 'เปิด SELL ในโซน' : 'ตั้งรอ Sell Limit โซนเด้ง'
           } ${fp(eLo)} – ${fp(eHi)} (ตามเทรนด์ใหญ่ D1 ปรับระยะ ${meta.timeframeHint})`,
           `วาง Stop Loss บนที่ ${fp(slV)}${isFx ? ` (ระยะ ${slPips} pips)` : ''}`,
           `เก็บเป้าแรก TP1 ที่ ${fp(tp1V)}${isFx ? ` (+${tpPips}p)` : ''} และปล่อยลุ้น TP2 ${fp(tp2V)}`,
         ]
       : [
           `${
-            action === 'ENTRY' ? 'เปิด BUY ในโซน' : 'ตั้งรอ Buy Limit โซนย่อ'
+            safeAction === 'ENTRY' ? 'เปิด BUY ในโซน' : 'ตั้งรอ Buy Limit โซนย่อ'
           } ${fp(eLo)} – ${fp(eHi)} (ตามเทรนด์ใหญ่ D1 ปรับระยะ ${meta.timeframeHint})`,
           `วาง Stop Loss ล่างที่ ${fp(slV)}${isFx ? ` (ระยะ ${slPips} pips)` : ''}`,
           `เก็บเป้าแรก TP1 ที่ ${fp(tp1V)}${isFx ? ` (+${tpPips}p)` : ''} และปล่อยลุ้น TP2 ${fp(tp2V)}`,
@@ -349,7 +359,7 @@ function recalibratePlanLevelsToChartCandles(params: {
     timeframeHint: meta.timeframeHint,
     estimatedDurationThai: meta.estimatedDurationThai,
     direction,
-    action,
+    action: safeAction,
     actionLabelThai,
     entryLow: eLo,
     entryHigh: eHi,
@@ -457,9 +467,9 @@ export function buildChartTimeframeAwarePlan(params: {
       macroDir !== 'NEUTRAL' &&
       localDir !== 'NEUTRAL' &&
       localDir !== macroDir &&
-      localRawPlan.convictionScore >= 64 &&
+      localRawPlan.convictionScore >= 62 &&
       (localRawPlan.planAudit?.confluenceCount ?? 0) >= 3 &&
-      (hasShiftStructure || localRawPlan.convictionScore >= macroDirAnchorPlan.convictionScore + 4);
+      (hasShiftStructure || localRawPlan.convictionScore >= macroDirAnchorPlan.convictionScore + 3);
 
     if (sameDir && localDir !== 'NEUTRAL') {
       // Aligned with Macro D1 — adapt distances, duration & SMC/Fib levels to active chart timeframe

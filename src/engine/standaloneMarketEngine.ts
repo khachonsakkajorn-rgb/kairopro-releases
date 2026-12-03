@@ -617,6 +617,10 @@ function computeFastSignalFromTVRow(d: any[], decimals = 2, isLeveragedFx = fals
     action = 'EXIT';
     shortReason = 'กราฟหลุดเส้นค่าเฉลี่ย (ขาลง)';
     headline = 'แนวโน้มยังเป็นขาลงใต้เส้นค่าเฉลี่ยหลัก แนะนำชะลอการรับมีด รอสร้างฐานกลับตัวให้ชัดก่อน';
+  } else if (score >= 64 && price >= resistance1 - atr14 * 0.45 && rsi14 >= 58) {
+    action = 'WAIT';
+    shortReason = `ชนแนวต้าน ${resistance1} — รอย่อ`;
+    headline = `ราคาขึ้นชนโซนแนวต้าน ${resistance1} แล้ว ไม่ควรไล่ซื้อ รอย่อพักฐานเข้าโซนรับ ${support1}`;
   } else if (score >= 64) {
     action = 'ENTRY';
     shortReason =
@@ -646,8 +650,8 @@ function computeFastSignalFromTVRow(d: any[], decimals = 2, isLeveragedFx = fals
   const stopLoss = round(Math.max(minFloor, Math.min(support1, refEntry) - atr14 * 1.15));
   const takeProfit1 = round(Math.max(refEntry + atr14 * 1.8, resistance1));
   const takeProfit2 = round(Math.max(takeProfit1 + atr14 * 1.6, resistance2));
-  const risk = Math.max(minRisk, price - stopLoss);
-  const reward = Math.max(minRisk, takeProfit1 - price);
+  const risk = Math.max(minRisk, refEntry - stopLoss);
+  const reward = Math.max(minRisk, takeProfit1 - refEntry);
   const riskReward = Number((reward / risk).toFixed(2));
 
   return {
