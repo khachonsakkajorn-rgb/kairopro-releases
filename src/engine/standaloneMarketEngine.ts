@@ -499,11 +499,13 @@ function computeFastSignalFromTVRow(d: any[], decimals = 2, isLeveragedFx = fals
   if (isLeveragedFx) {
     return computeFastForexSignalFromTVRow(d, decimals);
   }
-  const round = (v: number) => Number(v.toFixed(decimals));
-  const minFloor = decimals >= 4 ? 0.0001 : decimals === 3 ? 0.001 : 0.05;
-  const minRisk = decimals >= 4 ? 0.0001 : decimals === 3 ? 0.001 : 0.01;
-  const isFineFX = decimals >= 3;
   const price = Number(d[5] ?? 0);
+  const effDec = price > 0 && price < 0.0005 ? Math.max(decimals, 8) : price > 0 && price < 0.02 ? Math.max(decimals, 6) : decimals;
+  const round = (v: number) => Number(v.toFixed(effDec));
+  const unitTick = Math.pow(10, -effDec);
+  const minFloor = price > 0 ? Math.max(unitTick, Math.min(effDec >= 4 ? unitTick : 0.05, price * 0.05)) : unitTick;
+  const minRisk = Math.max(unitTick, price > 0 ? Math.min(0.01, price * 0.001) : unitTick);
+  const isFineFX = effDec >= 3;
   const rsi14 = Number((d[7] ?? 50).toFixed(1));
   const ema20 = round(Number(d[8] ?? price));
   const ema50 = round(Number(d[9] ?? price));
@@ -621,6 +623,7 @@ function computeFastSignalFromTVRow(d: any[], decimals = 2, isLeveragedFx = fals
     action = 'WAIT';
     shortReason = `ชนแนวต้าน ${resistance1} — รอย่อ`;
     headline = `ราคาขึ้นชนโซนแนวต้าน ${resistance1} แล้ว ไม่ควรไล่ซื้อ รอย่อพักฐานเข้าโซนรับ ${support1}`;
+    reasons.push(`ราคาชิดแนวต้าน ${resistance1} (RSI ${rsi14}) — รอย่อเข้าโซนรับเพื่อ R:R ที่ดีกว่า`);
   } else if (score >= 64) {
     action = 'ENTRY';
     shortReason =

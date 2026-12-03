@@ -1049,6 +1049,9 @@ function auditAndRefineForexPlan(params: {
   price: number;
   eLo: number;
   eHi: number;
+  limitZoneLo?: number;
+  limitZoneHi?: number;
+  structuralBarrier?: number;
   slV: number;
   tp1V: number;
   tp2V: number;
@@ -1082,7 +1085,18 @@ function auditAndRefineForexPlan(params: {
 } {
   let action: SignalAction = params.direction === 'NEUTRAL' ? 'EXIT' : params.candidateAction;
   let { eLo, eHi, slV, tp1V, tp2V } = params;
-  const { direction, price, safeAtr, minFloor, minTick, fib, patternInvalidation, confluenceCount, rPx } = params;
+  const {
+    direction,
+    price,
+    safeAtr,
+    minFloor,
+    minTick,
+    fib,
+    patternInvalidation,
+    confluenceCount,
+    structuralBarrier,
+    rPx,
+  } = params;
   const checks: Array<{ label: string; passed: boolean; noteThai: string }> = [];
   let refined = false;
 
@@ -1091,83 +1105,96 @@ function auditAndRefineForexPlan(params: {
   eHi = rPx(Math.max(eLo + minTick, Math.max(eLo, eHi)));
   let entryRef = action === 'ENTRY' ? price : (eLo + eHi) / 2;
 
-  if (direction === 'SHORT') {
-    const minSl = eHi + safeAtr * 1.25;
-    const maxReasonableSl = eHi + safeAtr * 3.1;
-    if (slV < minSl) {
-      slV = rPx(eHi + safeAtr * 1.45);
-      refined = true;
+  const syncSlAndTpForEntry = () => {
+    entryRef = action === 'ENTRY' ? price : (eLo + eHi) / 2;
+    if (direction === 'SHORT') {
+      const minSl = eHi + safeAtr * 1.25;
+      const maxReasonableSl = eHi + safeAtr * 2.85;
+      if (slV < minSl) {
+        slV = rPx(eHi + safeAtr * 1.45);
+        refined = true;
+      }
+      if (
+        fib &&
+        fib.impulseDirection === 'DOWN' &&
+        fib.fib786 > eHi &&
+        fib.fib786 <= maxReasonableSl &&
+        slV < fib.fib786 + safeAtr * 0.2
+      ) {
+        slV = rPx(fib.fib786 + safeAtr * 0.25);
+        refined = true;
+      }
+      if (
+        patternInvalidation &&
+        patternInvalidation > eHi &&
+        patternInvalidation <= maxReasonableSl &&
+        slV < patternInvalidation + safeAtr * 0.2
+      ) {
+        slV = rPx(patternInvalidation + safeAtr * 0.25);
+        refined = true;
+      }
+      if (slV > maxReasonableSl) {
+        slV = rPx(eHi + safeAtr * 2.15);
+        refined = true;
+      }
+      const riskD = Math.max(minTick, slV - entryRef);
+      const intactBarrier =
+        structuralBarrier && structuralBarrier > minFloor && structuralBarrier < entryRef - riskD * 1.55
+          ? structuralBarrier
+          : 0;
+      const idealTp1 = intactBarrier > 0 ? Math.max(intactBarrier, entryRef - riskD * 2.35) : entryRef - riskD * 1.9;
+      if (tp1V >= entryRef - riskD * 1.45 || (intactBarrier > 0 && tp1V < intactBarrier - riskD * 1.4)) {
+        tp1V = rPx(Math.max(minFloor, idealTp1));
+        refined = true;
+      }
+      if (tp2V >= tp1V - safeAtr * 0.45) {
+        tp2V = rPx(Math.max(minFloor, tp1V - riskD * 0.85));
+      }
+    } else if (direction === 'LONG') {
+      const maxSl = eLo - safeAtr * 1.25;
+      const minReasonableSl = Math.max(minFloor, eLo - safeAtr * 2.85);
+      if (slV > maxSl) {
+        slV = rPx(Math.max(minFloor, eLo - safeAtr * 1.45));
+        refined = true;
+      }
+      if (
+        fib &&
+        fib.impulseDirection === 'UP' &&
+        fib.fib786 < eLo &&
+        fib.fib786 >= minReasonableSl &&
+        slV > fib.fib786 - safeAtr * 0.2
+      ) {
+        slV = rPx(Math.max(minFloor, fib.fib786 - safeAtr * 0.25));
+        refined = true;
+      }
+      if (
+        patternInvalidation &&
+        patternInvalidation < eLo &&
+        patternInvalidation >= minReasonableSl &&
+        slV > patternInvalidation - safeAtr * 0.2
+      ) {
+        slV = rPx(Math.max(minFloor, patternInvalidation - safeAtr * 0.25));
+        refined = true;
+      }
+      if (slV < minReasonableSl) {
+        slV = rPx(Math.max(minFloor, eLo - safeAtr * 2.15));
+        refined = true;
+      }
+      const riskD = Math.max(minTick, entryRef - slV);
+      const intactBarrier =
+        structuralBarrier && structuralBarrier > entryRef + riskD * 1.55 ? structuralBarrier : 0;
+      const idealTp1 = intactBarrier > 0 ? Math.min(intactBarrier, entryRef + riskD * 2.35) : entryRef + riskD * 1.9;
+      if (tp1V <= entryRef + riskD * 1.45 || (intactBarrier > 0 && tp1V > intactBarrier + riskD * 1.4)) {
+        tp1V = rPx(idealTp1);
+        refined = true;
+      }
+      if (tp2V <= tp1V + safeAtr * 0.45) {
+        tp2V = rPx(tp1V + riskD * 0.85);
+      }
     }
-    if (
-      fib &&
-      fib.impulseDirection === 'DOWN' &&
-      fib.fib786 > eHi &&
-      fib.fib786 <= maxReasonableSl &&
-      slV < fib.fib786 + safeAtr * 0.2
-    ) {
-      slV = rPx(fib.fib786 + safeAtr * 0.25);
-      refined = true;
-    }
-    if (
-      patternInvalidation &&
-      patternInvalidation > eHi &&
-      patternInvalidation <= maxReasonableSl &&
-      slV < patternInvalidation + safeAtr * 0.2
-    ) {
-      slV = rPx(patternInvalidation + safeAtr * 0.25);
-      refined = true;
-    }
-    if (slV > maxReasonableSl) {
-      slV = rPx(eHi + safeAtr * 2.4);
-      refined = true;
-    }
-    const riskD = Math.max(minTick, slV - entryRef);
-    if (tp1V >= entryRef - riskD * 1.8) {
-      tp1V = rPx(Math.max(minFloor, entryRef - riskD * 1.88));
-      refined = true;
-    }
-    if (tp2V >= tp1V - safeAtr * 0.5) {
-      tp2V = rPx(Math.max(minFloor, tp1V - riskD * 0.85));
-    }
-  } else if (direction === 'LONG') {
-    const maxSl = eLo - safeAtr * 1.25;
-    const minReasonableSl = Math.max(minFloor, eLo - safeAtr * 3.1);
-    if (slV > maxSl) {
-      slV = rPx(Math.max(minFloor, eLo - safeAtr * 1.45));
-      refined = true;
-    }
-    if (
-      fib &&
-      fib.impulseDirection === 'UP' &&
-      fib.fib786 < eLo &&
-      fib.fib786 >= minReasonableSl &&
-      slV > fib.fib786 - safeAtr * 0.2
-    ) {
-      slV = rPx(Math.max(minFloor, fib.fib786 - safeAtr * 0.25));
-      refined = true;
-    }
-    if (
-      patternInvalidation &&
-      patternInvalidation < eLo &&
-      patternInvalidation >= minReasonableSl &&
-      slV > patternInvalidation - safeAtr * 0.2
-    ) {
-      slV = rPx(Math.max(minFloor, patternInvalidation - safeAtr * 0.25));
-      refined = true;
-    }
-    if (slV < minReasonableSl) {
-      slV = rPx(Math.max(minFloor, eLo - safeAtr * 2.4));
-      refined = true;
-    }
-    const riskD = Math.max(minTick, entryRef - slV);
-    if (tp1V <= entryRef + riskD * 1.8) {
-      tp1V = rPx(entryRef + riskD * 1.88);
-      refined = true;
-    }
-    if (tp2V <= tp1V + safeAtr * 0.5) {
-      tp2V = rPx(tp1V + riskD * 0.85);
-    }
-  }
+  };
+
+  syncSlAndTpForEntry();
 
   const orderOk =
     direction === 'SHORT'
@@ -1265,26 +1292,24 @@ function auditAndRefineForexPlan(params: {
       : 'ตลาดเปิดพร้อมสภาพคล่องปกติ',
   });
 
-  // Post-downgrade Geometry & R:R Re-synchronization (if Steps 3-6 shifted ENTRY -> WAIT)
-  const finalEntryRef = action === 'ENTRY' ? price : (eLo + eHi) / 2;
-  const postRisk = Math.max(minTick, Math.abs(finalEntryRef - slV));
-  if (direction === 'SHORT') {
-    if (tp1V > finalEntryRef - postRisk * 1.8) {
-      tp1V = rPx(Math.max(minFloor, finalEntryRef - postRisk * 1.88));
+  // Post-downgrade Geometry & Limit-Zone Synchronization (if Steps 3-6 shifted ENTRY -> WAIT)
+  if (action === 'WAIT' && params.limitZoneLo && params.limitZoneHi) {
+    const needsLimitShift =
+      (direction === 'SHORT' && eLo <= price + minTick) ||
+      (direction === 'LONG' && eHi >= price - minTick);
+    if (needsLimitShift) {
+      eLo = rPx(Math.max(minFloor, Math.min(params.limitZoneLo, params.limitZoneHi)));
+      eHi = rPx(Math.max(eLo + minTick, Math.max(params.limitZoneLo, params.limitZoneHi)));
+      slV = rPx(
+        direction === 'SHORT'
+          ? eHi + safeAtr * 1.55
+          : Math.max(minFloor, eLo - safeAtr * 1.55)
+      );
       refined = true;
-    }
-    if (tp2V >= tp1V - safeAtr * 0.4) {
-      tp2V = rPx(Math.max(minFloor, tp1V - postRisk * 0.85));
-    }
-  } else if (direction === 'LONG') {
-    if (tp1V < finalEntryRef + postRisk * 1.8) {
-      tp1V = rPx(finalEntryRef + postRisk * 1.88);
-      refined = true;
-    }
-    if (tp2V <= tp1V + safeAtr * 0.4) {
-      tp2V = rPx(tp1V + postRisk * 0.85);
     }
   }
+  syncSlAndTpForEntry();
+  const finalEntryRef = action === 'ENTRY' ? price : (eLo + eHi) / 2;
   const finalRr = Number(
     clamp(Math.max(0, Math.abs(tp1V - finalEntryRef)) / Math.max(minTick, Math.abs(finalEntryRef - slV)), 0.2, 6.5).toFixed(2)
   );
@@ -1668,61 +1693,71 @@ export function runDedicatedForexAIAnalyst(payload: {
     if (macroDelta >= 5) bullEdges++;
     else if (macroDelta <= -5) bearEdges++;
 
-    // Pillar 7: True Location-First Support/Resistance Rules:
-    //  - At Support/Demand + Bounce/Reversal signs (without runaway crash) -> Plan BUY at Support!
-    //  - At Support/Demand during strong bearish crash -> Block SELL at floor, wait for bounce to Resistance.
-    //  - At Resistance/Supply + Rejection/Overbought signs (without runaway breakout) -> Plan SELL at Resistance!
-    //  - At Resistance/Supply during strong bullish rally -> Block BUY at ceiling, wait for pullback to Support.
+    // Pillar 7: Technically Grounded Support/Resistance + Reversal Confluence Rules:
+    //  - Never force-flip a strong trend merely because RSI <= 46 or >= 54; require genuine reversal confluence
+    //    (Regular Divergence, CHoCH, Price Action Rejection, or non-trending bounce/rejection at key S/R / OB).
+    //  - If trend continuation reaches the opposing wall without reversal confirmation, preserve trend bias
+    //    while Anti-Chase forces WAIT for a pullback/rally Limit entry instead of chasing or knife-catching.
     if (atSupportOrDemand && !atResistanceOrSupply) {
       const strongBearTrend =
-        adxData.adx >= 26 &&
+        adxData.adx >= 25 &&
         adxData.minusDi > adxData.plusDi + 4 &&
-        emaSys.stack === 'DEATH_STACK';
-      const hasBullConfirm =
-        divRes.regularBull ||
-        divRes.hiddenBull ||
-        rsi14 <= 46 ||
-        paBias > 0 ||
-        Boolean(smcRes.bullishOB && price >= smcRes.bullishOB[0] - safeAtr * 0.2) ||
-        Boolean(fib && fib.impulseDirection === 'UP' && fib.inRetracementZone);
+        (emaSys.stack === 'DEATH_STACK' || struct.structureBias === 'BOS_BEAR');
+      const genuineBullReversal =
+        (divRes.regularBull || smcRes.structureTag === 'CHOCH_BULL') &&
+        (paBias > 0 || rsi14 <= 36 || Boolean(smcRes.bullishOB && price <= smcRes.bullishOB[1] + safeAtr * 0.25));
+      const extremeOsReversal = rsi14 <= 30 && paBias >= 6;
+      const nonTrendBounce =
+        !strongBearTrend &&
+        (paBias > 0 ||
+          rsi14 <= 38 ||
+          divRes.hiddenBull ||
+          Boolean(smcRes.bullishOB && price <= smcRes.bullishOB[1] + safeAtr * 0.25) ||
+          Boolean(fib && fib.impulseDirection === 'UP' && fib.inRetracementZone));
       const holdingAboveFloor = price >= nearestSup - safeAtr * 0.25;
 
-      if (holdingAboveFloor && (!strongBearTrend || (divRes.regularBull && paBias > 0))) {
-        const bounceScore =
-          (hasBullConfirm ? 26 : 16) +
-          (divRes.regularBull ? 10 : 0) +
-          (paBias > 0 ? 6 : 0) +
-          (rsi14 <= 42 ? 6 : 0);
-        b = Math.max(b + 20, bounceScore);
-        bullEdges = Math.max(bullEdges + 1, hasBullConfirm ? 3 : 2);
+      if (holdingAboveFloor && (genuineBullReversal || extremeOsReversal || nonTrendBounce)) {
+        const locBonus =
+          12 +
+          (divRes.regularBull ? 12 : 0) +
+          (smcRes.structureTag === 'CHOCH_BULL' ? 8 : 0) +
+          (paBias > 0 ? 7 : 0) +
+          (rsi14 <= 36 ? 6 : 0);
+        b = strongBearTrend ? b + locBonus * 1.35 : Math.max(b + locBonus, locBonus);
+        bullEdges += 1 + (genuineBullReversal ? 1 : 0);
       } else if (b < 0) {
-        // Strong crash at floor: keep bearish macro WAIT plan up at resistance (never chase SELL at floor)
-        b *= 0.65;
+        // Bearish trend hitting floor without reversal trigger: dampen negative chase, WAIT up at Resistance
+        b *= 0.72;
       }
     } else if (atResistanceOrSupply && !atSupportOrDemand) {
       const strongBullTrend =
-        adxData.adx >= 26 &&
+        adxData.adx >= 25 &&
         adxData.plusDi > adxData.minusDi + 4 &&
-        emaSys.stack === 'GOLDEN_STACK';
-      const hasBearConfirm =
-        divRes.regularBear ||
-        divRes.hiddenBear ||
-        rsi14 >= 54 ||
-        paBias < 0 ||
-        Boolean(smcRes.bearishOB && price <= smcRes.bearishOB[1] + safeAtr * 0.2) ||
-        Boolean(fib && fib.impulseDirection === 'DOWN' && fib.inRetracementZone);
+        (emaSys.stack === 'GOLDEN_STACK' || struct.structureBias === 'BOS_BULL');
+      const genuineBearReversal =
+        (divRes.regularBear || smcRes.structureTag === 'CHOCH_BEAR') &&
+        (paBias < 0 || rsi14 >= 64 || Boolean(smcRes.bearishOB && price >= smcRes.bearishOB[0] - safeAtr * 0.25));
+      const extremeObReversal = rsi14 >= 70 && paBias <= -6;
+      const nonTrendReject =
+        !strongBullTrend &&
+        (paBias < 0 ||
+          rsi14 >= 62 ||
+          divRes.hiddenBear ||
+          Boolean(smcRes.bearishOB && price >= smcRes.bearishOB[0] - safeAtr * 0.25) ||
+          Boolean(fib && fib.impulseDirection === 'DOWN' && fib.inRetracementZone));
       const holdingBelowCeiling = price <= nearestRes + safeAtr * 0.25;
 
-      if (holdingBelowCeiling && (!strongBullTrend || (divRes.regularBear && paBias < 0))) {
-        const rejScore =
-          (hasBearConfirm ? 26 : 16) +
-          (divRes.regularBear ? 10 : 0) +
-          (paBias < 0 ? 6 : 0) +
-          (rsi14 >= 58 ? 6 : 0);
-        b = Math.min(b - 20, -rejScore);
-        bearEdges = Math.max(bearEdges + 1, hasBearConfirm ? 3 : 2);
+      if (holdingBelowCeiling && (genuineBearReversal || extremeObReversal || nonTrendReject)) {
+        const locPenalty =
+          12 +
+          (divRes.regularBear ? 12 : 0) +
+          (smcRes.structureTag === 'CHOCH_BEAR' ? 8 : 0) +
+          (paBias < 0 ? 7 : 0) +
+          (rsi14 >= 64 ? 6 : 0);
+        b = strongBullTrend ? b - locPenalty * 1.35 : Math.min(b - locPenalty, -locPenalty);
+        bearEdges += 1 + (genuineBearReversal ? 1 : 0);
       } else if (b > 0) {
-        b *= 0.65;
+        b *= 0.72;
       }
     }
 
@@ -1775,16 +1810,47 @@ export function runDedicatedForexAIAnalyst(payload: {
     const matchingPatternInv =
       patRes.patterns.find((p) => p.direction === direction && p.invalidation)?.invalidation ?? null;
 
-    // Build Fib + EMA Confluent Entry Zone & Targets
+    // Preliminary conviction score & initial action computed BEFORE entry placement so WAIT never straddles market price
+    let conv = 48 + Math.round(absBias * 0.42) + confluenceCount * 3;
+    if (emaSys.stack === 'GOLDEN_STACK' && direction === 'LONG') conv += 5;
+    if (emaSys.stack === 'DEATH_STACK' && direction === 'SHORT') conv += 5;
+    if (fib?.inGoldenPocket) conv += 4;
+    if (adxData.adx >= 24 && direction !== 'NEUTRAL') conv += 4;
+    if (isOverlap) conv += 4;
+    if (isAsianThin) conv -= 4;
+    if (isVolShock) conv -= 14;
+    if (isPureChop) conv -= 16;
+    if (bt && bt.expectancyR >= 0.2) conv += 5;
+    conv = clamp(conv, 18, 96);
+
+    const initialAction: SignalAction =
+      isMarketClosed || direction === 'NEUTRAL' || (isPureChop && absBias < 18)
+        ? 'EXIT'
+        : absBias >= 22 && conv >= 64 && confluenceCount >= 3
+        ? 'ENTRY'
+        : 'WAIT';
+
+    // Build Fib + EMA + SMC Confluent Entry Zone & Targets
     let eLo: number;
     let eHi: number;
+    let limitZoneLo: number;
+    let limitZoneHi: number;
     let slV: number;
     let tp1V: number;
     let tp2V: number;
+    let structuralBarrier: number | undefined;
+
+    const canImmediateMarketEntry =
+      initialAction === 'ENTRY' &&
+      !isIntoWall &&
+      !isVolShock &&
+      !smcRes.isSuddenShock &&
+      !isMarketClosed &&
+      !isPureChop &&
+      !(direction === 'LONG' ? overextendedLong : overextendedShort);
 
     if (direction === 'SHORT') {
       const hasBearFib = fib && fib.impulseDirection === 'DOWN';
-      // Pick closest realistic Fib resistance level (38.2% or 50/61.8%) within 2.2 ATR of price
       const nearestBearFib = hasBearFib
         ? [fib.fib382, (fib.fib500 + fib.fib618) / 2]
             .filter((lvl) => lvl >= price - safeAtr * 0.5 && lvl <= price + safeAtr * 2.2)
@@ -1801,21 +1867,26 @@ export function runDedicatedForexAIAnalyst(payload: {
         price + safeAtr * 1.65
       );
 
-      if (!overextendedShort && !isVolShock && absBias >= 22 && !isMarketClosed && !isPureChop) {
+      // Compute clean Limit SELL zone strictly above current price
+      const ceilingCap = Math.max(price + safeAtr * 0.75, nearestRes * 0.9985);
+      const limitMid = clamp(
+        Math.max(emaAnchor, confluenceSupplyMid, price + safeAtr * 0.55),
+        price + minTick * 3,
+        Math.min(price + safeAtr * 1.55, ceilingCap)
+      );
+      limitZoneLo = rPx(Math.max(price + minTick * 2, limitMid - safeAtr * 0.22));
+      limitZoneHi = rPx(Math.max(limitZoneLo + minTick * 2, limitMid + safeAtr * 0.24));
+
+      if (canImmediateMarketEntry) {
         eLo = rPx(Math.max(minFloor, price - safeAtr * 0.14));
         eHi = rPx(Math.max(eLo + minTick, Math.min(price + safeAtr * 0.42, confluenceSupplyMid + safeAtr * 0.2)));
       } else {
-        const targetMid = clamp(
-          Math.max(emaAnchor, confluenceSupplyMid),
-          price + minTick * 3,
-          Math.min(price + safeAtr * 1.5, Math.max(price + safeAtr * 0.7, nearestRes * 0.998))
-        );
-        eLo = rPx(Math.max(price + minTick * 2, targetMid - safeAtr * 0.24));
-        eHi = rPx(Math.max(eLo + minTick * 2, targetMid + safeAtr * 0.26));
+        eLo = limitZoneLo;
+        eHi = limitZoneHi;
       }
 
-      const refEntry = (eLo + eHi) / 2;
-      const maxHorizonSl = eHi + safeAtr * slMult * 1.45;
+      const refEntry = canImmediateMarketEntry ? price : (eLo + eHi) / 2;
+      const maxHorizonSl = eHi + safeAtr * slMult * 1.3;
       const boundedNearestRes =
         nearestRes > eHi && nearestRes <= maxHorizonSl ? nearestRes + safeAtr * 0.35 : 0;
       const boundedFibStop =
@@ -1823,10 +1894,17 @@ export function runDedicatedForexAIAnalyst(payload: {
       slV = rPx(Math.min(maxHorizonSl, Math.max(eHi + safeAtr * slMult * 0.85, boundedNearestRes, boundedFibStop)));
 
       const riskDist = Math.max(minTick, slV - refEntry);
+      const demandBarrier = smcRes.demandZone && smcRes.demandZone[1] < refEntry ? smcRes.demandZone[1] : 0;
+      const supportFloor = nearestSup < refEntry ? Math.max(nearestSup, demandBarrier) : demandBarrier;
+      structuralBarrier = supportFloor > minFloor ? supportFloor : undefined;
+
       const minTp1 = refEntry - riskDist * minRrTarget;
       const fibTp1 = hasBearFib && fib.ext1272 < refEntry - riskDist * 1.5 ? fib.ext1272 : minTp1;
-      const structTp1 = nearestSup < refEntry - riskDist * 1.5 ? nearestSup : minTp1;
-      tp1V = rPx(Math.max(minFloor, Math.min(minTp1, Math.max(structTp1, fibTp1))));
+      const structTp1 =
+        supportFloor > minFloor && supportFloor < refEntry - riskDist * 1.5
+          ? Math.max(supportFloor, refEntry - riskDist * 2.5)
+          : minTp1;
+      tp1V = rPx(Math.max(minFloor, Math.min(structTp1, Math.max(minTp1, fibTp1))));
       const fibTp2 = hasBearFib && fib.ext1618 < tp1V ? fib.ext1618 : tp1V - safeAtr * 1.5;
       tp2V = rPx(
         Math.max(
@@ -1852,21 +1930,26 @@ export function runDedicatedForexAIAnalyst(payload: {
         price + safeAtr * 0.25
       );
 
-      if (direction === 'LONG' && !overextendedLong && !isVolShock && absBias >= 22 && !isMarketClosed && !isPureChop) {
+      // Compute clean Limit BUY zone strictly below current price
+      const floorCap = Math.max(minFloor, Math.min(price - safeAtr * 0.75, nearestSup * 1.0015));
+      const limitMid = clamp(
+        Math.min(emaAnchor, confluenceDemandMid, price - safeAtr * 0.55),
+        Math.max(minFloor, price - safeAtr * 1.55, floorCap),
+        Math.max(minFloor, price - minTick * 3)
+      );
+      limitZoneHi = rPx(Math.max(minFloor, Math.min(price - minTick * 2, limitMid + safeAtr * 0.22)));
+      limitZoneLo = rPx(Math.max(minFloor, Math.min(limitZoneHi - minTick * 2, limitMid - safeAtr * 0.24)));
+
+      if (direction === 'LONG' && canImmediateMarketEntry) {
         eLo = rPx(Math.max(minFloor, Math.max(price - safeAtr * 0.42, confluenceDemandMid - safeAtr * 0.2)));
         eHi = rPx(Math.max(eLo + minTick, price + safeAtr * 0.14));
       } else {
-        const targetMid = clamp(
-          Math.min(emaAnchor, confluenceDemandMid),
-          Math.max(minFloor, price - safeAtr * 1.5, Math.min(price - safeAtr * 0.7, nearestSup * 1.002)),
-          Math.max(minFloor, price - minTick * 3)
-        );
-        eHi = rPx(Math.max(minFloor, Math.min(price - minTick * 2, targetMid + safeAtr * 0.24)));
-        eLo = rPx(Math.max(minFloor, Math.min(eHi - minTick * 2, targetMid - safeAtr * 0.26)));
+        eLo = limitZoneLo;
+        eHi = limitZoneHi;
       }
 
-      const refEntry = (eLo + eHi) / 2;
-      const minHorizonSl = Math.max(minFloor, eLo - safeAtr * slMult * 1.45);
+      const refEntry = direction === 'LONG' && canImmediateMarketEntry ? price : (eLo + eHi) / 2;
+      const minHorizonSl = Math.max(minFloor, eLo - safeAtr * slMult * 1.3);
       const boundedNearestSup =
         nearestSup < eLo && nearestSup >= minHorizonSl ? nearestSup - safeAtr * 0.35 : Infinity;
       const boundedFibStop =
@@ -1879,33 +1962,20 @@ export function runDedicatedForexAIAnalyst(payload: {
       );
 
       const riskDist = Math.max(minTick, refEntry - slV);
+      const supplyBarrier = smcRes.supplyZone && smcRes.supplyZone[0] > refEntry ? smcRes.supplyZone[0] : Infinity;
+      const resCeiling = nearestRes > refEntry ? Math.min(nearestRes, supplyBarrier) : supplyBarrier;
+      structuralBarrier = Number.isFinite(resCeiling) ? resCeiling : undefined;
+
       const minTp1 = refEntry + riskDist * minRrTarget;
       const fibTp1 = hasBullFib && fib.ext1272 > refEntry + riskDist * 1.5 ? fib.ext1272 : minTp1;
-      const structTp1 = nearestRes > refEntry + riskDist * 1.5 ? nearestRes : minTp1;
+      const structTp1 =
+        Number.isFinite(resCeiling) && resCeiling > refEntry + riskDist * 1.5
+          ? Math.min(resCeiling, refEntry + riskDist * 2.5)
+          : minTp1;
       tp1V = rPx(Math.max(minTp1, Math.min(structTp1, fibTp1) > minTp1 ? Math.min(structTp1, fibTp1) : minTp1));
       const fibTp2 = hasBullFib && fib.ext1618 > tp1V ? fib.ext1618 : tp1V + safeAtr * 1.5;
       tp2V = rPx(Math.max(tp1V + riskDist * 0.85, higherRes > tp1V ? higherRes : fibTp2));
     }
-
-    // Preliminary conviction score
-    let conv = 48 + Math.round(absBias * 0.42) + confluenceCount * 3;
-    if (emaSys.stack === 'GOLDEN_STACK' && direction === 'LONG') conv += 5;
-    if (emaSys.stack === 'DEATH_STACK' && direction === 'SHORT') conv += 5;
-    if (fib?.inGoldenPocket) conv += 4;
-    if (adxData.adx >= 24 && direction !== 'NEUTRAL') conv += 4;
-    if (isOverlap) conv += 4;
-    if (isAsianThin) conv -= 4;
-    if (isVolShock) conv -= 14;
-    if (isPureChop) conv -= 16;
-    if (bt && bt.expectancyR >= 0.2) conv += 5;
-    conv = clamp(conv, 18, 96);
-
-    const initialAction: SignalAction =
-      isMarketClosed || direction === 'NEUTRAL' || (isPureChop && absBias < 18)
-        ? 'EXIT'
-        : absBias >= 22 && conv >= 64 && confluenceCount >= 3
-        ? 'ENTRY'
-        : 'WAIT';
 
     // Run Mandatory 6-Point Plan Auditor ("ตัวรีเช็คแผน AI")
     const audited = auditAndRefineForexPlan({
@@ -1914,6 +1984,9 @@ export function runDedicatedForexAIAnalyst(payload: {
       price,
       eLo,
       eHi,
+      limitZoneLo,
+      limitZoneHi,
+      structuralBarrier,
       slV,
       tp1V,
       tp2V,
@@ -2361,30 +2434,47 @@ export function computeFastForexSignalFromTVRow(d: any[], decimals = 2): Technic
     bias -= 6;
   }
 
-  // Location Awareness on Fast Scanner: Buy near Support / Sell near Resistance
+  // Location Awareness on Fast Scanner: require genuine reversal pressure before flipping strong trend;
+  // otherwise dampen extension & enforce WAIT away from the opposing wall.
   const nearSupport = price <= support1 + atr14 * 0.65 || bbPercentB <= 18;
   const nearResistance = price >= resistance1 - atr14 * 0.65 || bbPercentB >= 82;
+  const isStrongDowntrend = price < sma200 && ema20 < ema50;
+  const isStrongUptrend = price > sma200 && ema20 > ema50;
+
   if (nearSupport && !nearResistance) {
-    if (rsi14 <= 46 || price >= sma200) {
-      bias += 15;
-      reasons.push(`ราคาลงทดสอบแนวรับ ${support1} — ได้เปรียบวางแผนฝั่ง BUY`);
+    const canFlipBuyAtSup = (!isStrongDowntrend && (rsi14 <= 42 || histogram > 0)) || rsi14 <= 32;
+    if (canFlipBuyAtSup) {
+      bias += rsi14 <= 32 ? 18 : 14;
     } else if (bias < 0) {
-      bias = Math.round(bias * 0.65);
-      reasons.push(`ราคาอยู่ชิดแนวรับ ${support1} — ห้ามไล่ SELL ที่พื้น รอเด้ง`);
+      bias = Math.round(bias * 0.72);
     }
   } else if (nearResistance && !nearSupport) {
-    if (rsi14 >= 54 || price <= sma200) {
-      bias -= 15;
-      reasons.push(`ราคาขึ้นทดสอบแนวต้าน ${resistance1} — ได้เปรียบวางแผนฝั่ง SELL`);
+    const canFlipSellAtRes = (!isStrongUptrend && (rsi14 >= 58 || histogram < 0)) || rsi14 >= 68;
+    if (canFlipSellAtRes) {
+      bias -= rsi14 >= 68 ? 18 : 14;
     } else if (bias > 0) {
-      bias = Math.round(bias * 0.65);
-      reasons.push(`ราคาอยู่ชิดแนวต้าน ${resistance1} — ห้ามไล่ BUY ชนเพดาน รอย่อ`);
+      bias = Math.round(bias * 0.72);
     }
   }
 
   const isBearBias = bias <= -8;
   const absBias = Math.abs(bias);
   const convictionScore = Math.max(25, Math.min(94, Math.round(48 + absBias * 0.95)));
+
+  // Synchronized location explanation that strictly matches the resolved final trade direction
+  if (nearSupport && !nearResistance) {
+    reasons.push(
+      !isBearBias
+        ? `ราคาลงทดสอบแนวรับ ${support1} — ได้เปรียบวางแผนฝั่ง BUY`
+        : `ราคาอยู่ชิดแนวรับ ${support1} — ห้ามไล่ SELL ที่พื้น รอเด้งขึ้นโซนต้าน`
+    );
+  } else if (nearResistance && !nearSupport) {
+    reasons.push(
+      isBearBias
+        ? `ราคาขึ้นทดสอบแนวต้าน ${resistance1} — ได้เปรียบวางแผนฝั่ง SELL`
+        : `ราคาอยู่ชิดแนวต้าน ${resistance1} — ห้ามไล่ BUY ชนเพดาน รอย่อแนวรับ`
+    );
+  }
 
   let action: SignalAction = 'WAIT';
   let actionLabel = 'รอย่อ/เด้ง';
@@ -2404,12 +2494,12 @@ export function computeFastForexSignalFromTVRow(d: any[], decimals = 2): Technic
       eLo = round(Math.max(minFloor, price - atr14 * 0.12));
       eHi = round(Math.max(eLo + minRisk, Math.min(resistance1, price + atr14 * 0.35)));
     } else {
-      const supplyMid = Math.max(price + atr14 * 0.45, ema20);
+      const supplyMid = Math.min(resistance1, Math.max(price + atr14 * 0.45, ema20));
       eLo = round(Math.max(price + minRisk, supplyMid - atr14 * 0.2));
       eHi = round(Math.max(eLo + minRisk, Math.min(resistance1, supplyMid + atr14 * 0.25)));
     }
     const ref = (eLo + eHi) / 2;
-    const sl = round(Math.max(eHi + atr14 * 1.35, resistance1 + atr14 * 0.35));
+    const sl = round(Math.min(eHi + atr14 * 2.4, Math.max(eHi + atr14 * 1.35, resistance1 + atr14 * 0.35)));
     const riskD = Math.max(minRisk, sl - ref);
     const tp1 = round(Math.max(minFloor, Math.min(support1, ref - riskD * 1.9)));
     const tp2 = round(Math.max(minFloor, Math.min(support2, tp1 - riskD * 0.9)));
@@ -2423,12 +2513,12 @@ export function computeFastForexSignalFromTVRow(d: any[], decimals = 2): Technic
       eLo = round(Math.max(minFloor, Math.max(support1, price - atr14 * 0.35)));
       eHi = round(Math.max(eLo + minRisk, price + atr14 * 0.12));
     } else {
-      const demandMid = Math.min(price - atr14 * 0.45, ema20);
+      const demandMid = Math.max(support1, Math.min(price - atr14 * 0.45, ema20));
       eHi = round(Math.max(minFloor, Math.min(price - minRisk, demandMid + atr14 * 0.2)));
       eLo = round(Math.max(minFloor, Math.min(eHi - minRisk, Math.max(support1, demandMid - atr14 * 0.25))));
     }
     const ref = (eLo + eHi) / 2;
-    const sl = round(Math.max(minFloor, Math.min(eLo - atr14 * 1.35, support1 - atr14 * 0.35)));
+    const sl = round(Math.max(minFloor, Math.max(eLo - atr14 * 2.4, Math.min(eLo - atr14 * 1.35, support1 - atr14 * 0.35))));
     const riskD = Math.max(minRisk, ref - sl);
     const tp1 = round(Math.max(resistance1, ref + riskD * 1.9));
     const tp2 = round(Math.max(resistance2, tp1 + riskD * 0.9));

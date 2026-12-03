@@ -1804,6 +1804,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                         tp1={activePlan.takeProfit1}
                         tp2={activePlan.takeProfit2}
                         direction={activePlan.direction}
+                        action={activePlan.action}
                       />
                     </div>
 

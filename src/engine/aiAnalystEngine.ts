@@ -789,25 +789,30 @@ export function runOnDeviceAIAnalyst(payload: {
     const initRisk = Math.max(minFloor, initRef - slV);
     const initRr = Number((Math.max(minFloor, tp1V - initRef) / initRisk).toFixed(2));
 
-    // Honest Multi-Gate Quality Filter
+    // Honest Multi-Gate Quality Filter (including Resistance Wall Guard)
     let finalAction: SignalAction = rawAction;
     if (finalAction === 'ENTRY') {
       const blockedByDowntrend = isStrongDowntrend && rsiDiv !== 'BULLISH' && horizon !== 'LONG';
       const blockedByOverext = extFromEma20Atr > 2.1 || rsi14 >= 69 || zShort > 2.05;
+      const blockedByCeiling = horizon !== 'LONG' && price >= nearestSwingRes - safeAtr * 0.45 && rsi14 >= 58;
       const blockedByRr = initRr < 1.45;
       const blockedByEarnings = horizon === 'SHORT' && earningsDaysAway !== null && earningsDaysAway <= 3;
-      if (blockedByDowntrend || blockedByOverext || blockedByRr || blockedByEarnings) {
+      if (blockedByDowntrend || blockedByOverext || blockedByCeiling || blockedByRr || blockedByEarnings) {
         finalAction = 'WAIT';
-        // Pull downgraded WAIT zone strictly below current price so plan never chases high price
-        if (eHi >= price * 0.996) {
-          eHi = rPx(Math.max(minFloor, price * 0.996));
-          eLo = rPx(Math.max(minFloor, Math.min(eLo, eHi - safeAtr * 0.35)));
-          midEntry = (eLo + eHi) / 2;
-          slV = rPx(Math.max(minFloor, Math.min(slV, eLo - safeAtr * slBuffer)));
-          tp1V = rPx(Math.max(tp1V, midEntry + safeAtr * tp1MinAtr));
-          tp2V = rPx(Math.max(tp2V, tp1V + safeAtr * (horizon === 'LONG' ? 2.5 : 1.1)));
-        }
       }
+    }
+
+    // Ensure WAIT limit-entry zone stays strictly below current price with clean minimum width
+    if (finalAction === 'WAIT' && eHi >= price * 0.995) {
+      eHi = rPx(Math.max(minFloor * 2, price * 0.994));
+      eLo = rPx(Math.max(minFloor, Math.min(eLo, eHi - Math.max(minFloor * 2, safeAtr * 0.4))));
+      if (eHi - eLo < minFloor * 2) {
+        eLo = rPx(Math.max(minFloor, eHi - Math.max(minFloor * 2, safeAtr * 0.4)));
+      }
+      midEntry = (eLo + eHi) / 2;
+      slV = rPx(Math.max(minFloor, Math.min(slV, eLo - safeAtr * slBuffer)));
+      tp1V = rPx(Math.max(tp1V, midEntry + safeAtr * tp1MinAtr));
+      tp2V = rPx(Math.max(tp2V, tp1V + safeAtr * (horizon === 'LONG' ? 2.5 : 1.1)));
     }
 
     const finalRef = finalAction === 'ENTRY' ? price : midEntry;
@@ -851,6 +856,7 @@ export function runOnDeviceAIAnalyst(payload: {
       horizon,
       labelThai,
       timeframeHint,
+      direction: finalAction === 'EXIT' ? 'NEUTRAL' : 'LONG',
       action: finalAction,
       actionLabelThai,
       convictionScore: clamp(Math.round(hScore), 15, 96),
@@ -1001,11 +1007,14 @@ export function runOnDeviceAIAnalyst(payload: {
       ? 'ย่อพักตัวในกรอบขาขึ้นใหญ่'
       : 'อ่อนแรงใต้เส้นค่าเฉลี่ยหลัก';
 
-  const medELo = bestDemand;
   const medEHi =
     medRawAction === 'ENTRY'
-      ? Math.max(medELo + safeAtr * 0.4, price * (isForex ? 1.001 : 1.004))
-      : Math.min(price * 0.995, Math.max(medELo + safeAtr * 0.65, Math.min(e20, price * 0.995)));
+      ? Math.max(bestDemand + safeAtr * 0.4, price * (isForex ? 1.001 : 1.004))
+      : Math.min(price * 0.994, Math.max(bestDemand + safeAtr * 0.4, Math.min(e20, price * 0.994)));
+  const medELo =
+    medRawAction === 'ENTRY'
+      ? bestDemand
+      : Math.min(bestDemand, medEHi - safeAtr * 0.45);
   const medSl = Math.min(medELo, deeperSwingSup) - safeAtr * (isNearEarnings ? 1.1 : 0.9);
   const medTp1 = Math.max(nearestSwingRes, price + safeAtr * 2.2);
   const medTp2 = Math.max(higherSwingRes, medTp1 + safeAtr * 2.0);
@@ -1089,7 +1098,10 @@ export function runOnDeviceAIAnalyst(payload: {
   const longTrend =
     price >= s200 ? 'แนวโน้มใหญ่ขาขึ้น (เหนือ SMA200)' : 'กำลังสร้างฐานระยะยาว (ใต้ SMA200)';
   const longELo = Math.min(e50, s200, medELo) * (isForex ? 0.992 : 0.97);
-  const longEHi = Math.max(Math.min(price, e50), medEHi);
+  const longEHi =
+    longRawAction === 'ENTRY'
+      ? Math.max(Math.min(price, e50), medEHi)
+      : Math.min(price * 0.994, Math.max(longELo + safeAtr * 0.5, Math.min(e50, medEHi)));
   const longSl = longELo - safeAtr * 2.5;
   const longTp1 = Math.max(target1y || 0, higherSwingRes, price + safeAtr * 5.0);
   const longTp2 = longTp1 + safeAtr * 4.5;

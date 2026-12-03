@@ -1491,6 +1491,7 @@ export const SignalScannerView: React.FC<SignalScannerViewProps> = ({
                       entryHigh={sig.idealEntryHigh}
                       tp1={sig.takeProfit1}
                       direction={isShortSig ? 'SHORT' : 'LONG'}
+                      action={sig.action}
                       compact
                     />
 

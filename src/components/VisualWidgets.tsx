@@ -71,6 +71,7 @@ export const TradeRangeTrackSVG: React.FC<{
   tp1: number;
   tp2?: number;
   direction?: 'LONG' | 'SHORT' | 'NEUTRAL';
+  action?: 'ENTRY' | 'WAIT' | 'EXIT';
   compact?: boolean;
 }> = ({
   asset,
@@ -80,6 +81,7 @@ export const TradeRangeTrackSVG: React.FC<{
   entryHigh,
   tp1,
   direction,
+  action,
   compact = false,
 }) => {
   const prevPriceRef = useRef<number>(currentPrice);
@@ -224,37 +226,40 @@ export const TradeRangeTrackSVG: React.FC<{
         title={`SL ${formatAssetPrice(stopLoss, asset)} • โซนเข้า ${formatAssetPrice(eMin, asset)}–${formatAssetPrice(eMax, asset)} • เป้า TP1 ${formatAssetPrice(tp1, asset)}`}
       >
         <div className="w-full h-2.5 rounded-full bg-[#E8EDF3] relative overflow-visible">
-          {/* 3-Color Track: Red Risk (Left) | Yellow Entry Zone (Center) | Green Target (Right) */}
+          {/* 3-Color Track: Red Risk (Left) | Yellow Entry Zone (Center, always distinct) | Green Target (Right) */}
           <div
             className="absolute top-0 left-0 h-full rounded-l-full bg-[#FECDD3]/80"
             style={{ width: `${E_LO_PCT}%` }}
           />
           <div
-            className="absolute top-0 h-full bg-[#FDE047]/85 border-x border-[#CA8A04]/70"
-            style={{ left: `${E_LO_PCT}%`, width: `${E_HI_PCT - E_LO_PCT}%` }}
-          />
-          <div
             className="absolute top-0 right-0 h-full rounded-r-full bg-[#BBF7D0]/80"
             style={{ left: `${E_HI_PCT}%` }}
           />
-          {/* Active Dynamic Fill from Entry Center -> Live Price */}
+          {/* Active Dynamic Fill from Entry Center -> Live Price (only when active ENTRY or inside entry zone) */}
+          {(action !== 'WAIT' || inEntryZone) && (
+            <div
+              className={`absolute top-0 h-full rounded-full transition-all duration-500 ease-out ${
+                inEntryZone
+                  ? 'bg-gradient-to-r from-[#FACC15] to-[#EAB308]'
+                  : isProfitSide
+                  ? 'bg-gradient-to-r from-[#4ADE80] to-[#00B843]'
+                  : 'bg-gradient-to-l from-[#FB7185] to-[#E11D48]'
+              }`}
+              style={{
+                left: `${Math.min(anchorX, curX)}%`,
+                width: `${Math.max(1.5, Math.abs(curX - anchorX))}%`,
+              }}
+            />
+          )}
+          {/* Crisp Yellow Entry Zone Pill */}
           <div
-            className={`absolute top-0 h-full rounded-full transition-all duration-500 ease-out ${
-              inEntryZone
-                ? 'bg-gradient-to-r from-[#FACC15] to-[#EAB308]'
-                : isProfitSide
-                ? 'bg-gradient-to-r from-[#FACC15] via-[#4ADE80] to-[#00B843]'
-                : 'bg-gradient-to-l from-[#FACC15] via-[#FB7185] to-[#E11D48]'
-            }`}
-            style={{
-              left: `${Math.min(anchorX, curX)}%`,
-              width: `${Math.max(1.5, Math.abs(curX - anchorX))}%`,
-            }}
+            className="absolute top-[-1px] h-[12px] z-10 rounded-full bg-[#FDE047] border border-[#CA8A04]/80 shadow-2xs"
+            style={{ left: `${E_LO_PCT}%`, width: `${E_HI_PCT - E_LO_PCT}%` }}
           />
           {/* Sleek Gliding Vertical Slider Handle */}
           <span
             style={{ left: `${curX}%` }}
-            className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-4.5 rounded-full border border-white shadow-sm transition-[left,background-color] duration-500 ease-out ${
+            className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-2 h-4.5 rounded-full border border-white shadow-sm transition-[left,background-color] duration-500 ease-out ${
               tickFlash === 'UP'
                 ? 'bg-[#00A83E]'
                 : tickFlash === 'DOWN'
@@ -285,6 +290,10 @@ export const TradeRangeTrackSVG: React.FC<{
     ? isShort
       ? 'อยู่ในโซนเข้า SELL'
       : 'อยู่ในโซนเข้าซื้อ'
+    : action === 'WAIT'
+    ? isShort
+      ? `รอเด้งเข้าโซน SELL (${fmtDist(eMid)})`
+      : `รอย่อเข้าโซน BUY (${fmtDist(eMid)})`
     : progressToTp1Pct > 0
     ? `มุ่งหน้าเป้า TP1 (+${progressToTp1Pct}%)`
     : isShort
