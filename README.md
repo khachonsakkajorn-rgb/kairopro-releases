@@ -1,21 +1,21 @@
 # KairoPro — ระบบวิเคราะห์ตลาดโลก หุ้น ทองคำ คริปโต ฟอเร็กซ์ และบริหารพอร์ตเรียลไทม์
 
-> **KairoPro `v1.0.24`** — Real-Time Multi-Market & AI Wealth Terminal (Windows • macOS • Android)  
+> **KairoPro `v1.0.25`** — Real-Time Multi-Market & AI Wealth Terminal (Windows • macOS • Android)  
 > **ลิขสิทธิ์โดย Mr.KAJORN (`© 2026 Mr.KAJORN`)**
 
-**KairoPro** คือแอปพลิเคชันสำหรับคอมพิวเตอร์และมือถือที่รวมราคาตลาดการเงินโลกแบบเรียลไทม์ (`<200ms`), กราฟราคาเส้นโค้งเรียบเรียลไทม์ระดับมืออาชีพ พร้อม **Magic Chart** & ระบบล็อกแผนเทรด AI เชิงปริมาณ, ปฏิทินข่าวเศรษฐกิจโลก และระบบบริหารพอร์ตพร้อมสแกนสลิปบนเครื่อง 100% ไว้ครบในแอปเดียวโดยไม่ต้องใช้ API Key
+**KairoPro** คือแอปพลิเคชันสำหรับคอมพิวเตอร์และมือถือที่รวมราคาตลาดการเงินโลกแบบเรียลไทม์ (`<200ms`), กราฟราคาเส้นโค้งเรียบเรียลไทม์ระดับมืออาชีพ พร้อม **Magic Chart** & ระบบวิเคราะห์ **Quantum AI V3** (แยกสมองเทรดสั้น/กลาง/ยาว + Regime + Walk-Forward Backtest + Kelly Sizing), ปฏิทินข่าวเศรษฐกิจโลก และระบบบริหารพอร์ตพร้อมสแกนสลิปบนเครื่อง 100% ไว้ครบในแอปเดียวโดยไม่ต้องใช้ API Key
 
 ---
 
-## 1. ดาวน์โหลดและติดตั้ง (เวอร์ชันล่าสุด `v1.0.24`)
+## 1. ดาวน์โหลดและติดตั้ง (เวอร์ชันล่าสุด `v1.0.25`)
 
 เลือกดาวน์โหลดไฟล์ติดตั้งเพียง **1 ไฟล์** ตามอุปกรณ์ของคุณจากหน้า [Releases ล่าสุด](https://github.com/mrkajorn/kairopro-releases/releases/latest):
 
-| แพลตฟอร์ม | ไฟล์ดาวน์โหลดล่าสุด (`v1.0.24`) | รองรับอุปกรณ์ |
+| แพลตฟอร์ม | ไฟล์ดาวน์โหลดล่าสุด (`v1.0.25`) | รองรับอุปกรณ์ |
 | :--- | :--- | :--- |
-| **Windows** | [**KairoPro-1.0.24-Windows.exe**](https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-Windows.exe) | Windows 10 / 11 (64-bit) |
-| **macOS** | [**KairoPro-1.0.24-macOS.dmg**](https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-macOS.dmg) | Mac ทุกรุ่น (Apple Silicon M1–M4 และ Intel) |
-| **Android** | [**KairoPro-1.0.24-Android.apk**](https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-Android.apk) | มือถือ / แท็บเล็ต Android ทุกรุ่น |
+| **Windows** | [**KairoPro-1.0.25-Windows.exe**](https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-Windows.exe) | Windows 10 / 11 (64-bit) |
+| **macOS** | [**KairoPro-1.0.25-macOS.dmg**](https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-macOS.dmg) | Mac ทุกรุ่น (Apple Silicon M1–M4 และ Intel) |
+| **Android** | [**KairoPro-1.0.25-Android.apk**](https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-Android.apk) | มือถือ / แท็บเล็ต Android ทุกรุ่น |
 
 ### วิธีการติดตั้ง
 - **Windows (`.exe`):** ดับเบิลคลิกไฟล์ที่ดาวน์โหลด → *(หากขึ้นเตือน SmartScreen เนื่องจากยังไม่ได้ลงนามเชิงพาณิชย์ ให้กด **`More info`** → **`Run anyway`**)* → กด **`I Agree`** → **`Install`**
@@ -23,7 +23,7 @@
 - **Android (`.apk`):** ดาวน์โหลดไฟล์ลงมือถือแล้วแตะติดตั้ง *(อนุญาต "ติดตั้งแอปที่ไม่รู้จัก" ในเบราว์เซอร์เมื่อระบบถาม)*
 
 ### วิธีอัปเดตเวอร์ชันใหม่ในแอป
-- กดปุ่มเลขเวอร์ชัน **`v1.0.24`** ที่มุมขวาบนเพื่อเปิด **KairoPro Update Center**
+- กดปุ่มเลขเวอร์ชัน **`v1.0.25`** ที่มุมขวาบนเพื่อเปิด **KairoPro Update Center**
 - กด **`ตรวจสอบอัปเดต`** → **`ดาวน์โหลดอัปเดตทันที`** → **`ติดตั้งและรีสตาร์ตทันที`** (ข้อมูลพอร์ตและรายการโปรดอยู่ครบ 100%)
 
 ---

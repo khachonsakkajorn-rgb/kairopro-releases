@@ -22,8 +22,8 @@ export interface LockedAIPlanRecord {
   tp2HitAt: number | null;
 }
 
-// v2 key automatically flushes legacy v1 fallback-polluted locks
-const STORAGE_KEY = 'kairo_locked_ai_plans_v2';
+// v3 key upgrades locked plans cleanly to Quantum V3 multi-horizon output
+const STORAGE_KEY = 'kairo_locked_ai_plans_v3';
 const THAI_MONTHS_SHORT = [
   'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
   'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.',

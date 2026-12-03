@@ -1,15 +1,15 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.24",
-  "releasedAt": "2026-12-03T01:33:00.000Z",
+  "version": "1.0.25",
+  "releasedAt": "2026-12-03T05:12:00.000Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24",
-  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-Windows.exe",
-  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-macOS.dmg",
-  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-Android.apk",
+  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25",
+  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-Windows.exe",
+  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-macOS.dmg",
+  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.25/KairoPro-1.0.25-Android.apk",
   "notesThai": [
-    "โฉมใหม่! หน้าตลาดและหน้าข้อมูลทรัพย์สินแบบ Visual Bento Cockpit: กราฟิกแบบคลิกโต้ตอบได้จริงจากข้อมูลตลาดเรียลไทม์ (มาตรวัดอารมณ์ตลาด, โดนัทสัญญาณ AI, เรดาร์ 4 มิติแบบคลิกเจาะลึก, เกจ RSI และสเกลกรอบราคาจริง)",
-    "กราฟเส้นโค้งเรียบแบบเรียลไทม์ (Area Curve): ลบกราฟแท่งเทียนออกและแทนด้วยกราฟเส้นโค้งจริงที่สมบูรณ์ครบทุกไทม์เฟรม 1D–MAX พร้อมโซนเข้าซื้อสีเหลือง เส้น Magic และตัวชี้วัด EMA/BB/Volume",
-    "อัปเกรดประสบการณ์และเสถียรภาพระดับโปร: Instant Boot Cache, ErrorBoundary + แบนเนอร์เน็ตหลุด, เมนูคลิกขวา + จำขนาดหน้าต่าง Desktop, สกุลเงินพอร์ต NATIVE/THB, โน้ตทรัพย์สิน, สำรองข้อมูล JSON และแยก Code-Splitting ให้เปิดแอปไวขึ้นมาก"
+    "Quantum AI V3 (Multi-Horizon Institutional Brain): ออกแบบระบบวิเคราะห์ AI ใหม่ทั้งหมดแยก 3 ระยะอิสระ (เทรดสั้น EMA8/VWAP/Z10 • เทรดกลาง BOS/POC/CMF+OBV • เทรดยาว Fundamental/SMA200/Z200/13F)",
+    "Market Regime & Walk-Forward Telemetry: ตรวจจับสภาวะตลาดอัตโนมัติ (เทรนด์ชัด / ไซด์เวย์ / ผันผวนสูงผิดปกติ) ด้วย ADX, CHOP 14, Efficiency Ratio, EPS Beat Streak, คำเตือนใกล้งบ พร้อมสถิติ Win Rate %, Expectancy (+R) และสัดส่วนขนาดไม้ Quarter-Kelly",
+    "UI แผน AI โฉมใหม่บนหน้าข้อมูลทรัพย์สิน: เปรียบเทียบแผนสั้น-กลาง-ยาวได้ในคลิกเดียว พร้อมแถบ Telemetry เรียลไทม์บนหน้า Bento"
   ]
 }

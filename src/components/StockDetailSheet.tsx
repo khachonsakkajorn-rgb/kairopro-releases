@@ -1518,7 +1518,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                       </div>
                     )}
 
-                    {/* Unified Verdict + Honest R:R Strip */}
+                    {/* Unified Verdict + Regime + Horizon Walk-Forward Telemetry */}
                     <div
                       className={`rounded-2xl p-3.5 border space-y-2.5 ${
                         activePlan.action === 'ENTRY'
@@ -1552,26 +1552,61 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                               {activePlan.actionLabelThai}
                             </div>
                             <div className="text-[11px] font-semibold text-[#64748B] truncate">
-                              {activePlan.trendThai}
+                              {activePlan.strategyTagThai || activePlan.trendThai}
                             </div>
                           </div>
                         </div>
                         <MiniScoreRing score={activePlan.convictionScore} size={34} strokeWidth={3} />
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center justify-between gap-1.5 flex-wrap">
                         <span
                           title={activePlan.durationBasisThai}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] font-extrabold text-[#111111]"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 border border-black/10 text-[10.5px] font-extrabold text-[#111111]"
                         >
-                          <Timer className="w-3.5 h-3.5 text-[#00B843]" />
+                          <Timer className="w-3 h-3 text-[#00B843]" />
                           <span>{activePlan.estimatedDurationThai}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#111111] text-[#5DF591] text-[11px] font-black tabular-nums">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#111111] text-[#5DF591] text-[10.5px] font-black tabular-nums">
                           <span>คุ้มค่า R:R {activePlan.riskReward}x</span>
                           <GlossaryHint term="RR" darkBg />
                         </span>
                       </div>
+
+                      {(activePlan.winRatePct != null || activePlan.suggestedAllocPct != null) && (
+                        <div className="flex items-center justify-between gap-1.5 flex-wrap pt-1.5 border-t border-black/5 text-[10px] font-extrabold tabular-nums">
+                          {activePlan.winRatePct != null && (
+                            <span
+                              title={`สถิติ Backtest ย้อนหลัง (${activePlan.backtestTrades || 0} สัญญาณ)`}
+                              className="px-2 py-0.5 rounded-full bg-white/85 text-[#111111]"
+                            >
+                              โอกาสชนะ {activePlan.winRatePct}%
+                              {activePlan.expectancyR != null && (
+                                <span
+                                  className={
+                                    activePlan.expectancyR >= 0
+                                      ? ' text-[#009939] ml-1'
+                                      : ' text-[#E11D48] ml-1'
+                                  }
+                                >
+                                  ({activePlan.expectancyR >= 0 ? '+' : ''}
+                                  {activePlan.expectancyR}R)
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {activePlan.suggestedAllocPct != null && (
+                            <span
+                              title={activePlan.riskMultiplierNoteThai}
+                              className="px-2 py-0.5 rounded-full bg-white/85 text-[#475569]"
+                            >
+                              {activePlan.suggestedAllocPct > 0
+                                ? `สัดส่วนแนะนำ ${activePlan.suggestedAllocPct}% พอร์ต`
+                                : 'แนะถือเงินสด / ชะลอ'}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Trade Geometry Visual Track */}
@@ -2477,6 +2512,99 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-4">
+                    {/* Interactive 3-Horizon Quantum V3 Strategy Comparison Matrix */}
+                    {aiReport?.timeframePlans && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-black text-[#111111]">
+                            แผนวิเคราะห์ AI แยก 3 ระยะ (คลิกสลับแผนบนกราฟทันที)
+                          </span>
+                          {aiReport.regime && (
+                            <span
+                              className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${
+                                aiReport.regime.code === 'TRENDING'
+                                  ? 'bg-[#EEFCF3] border-[#BBF7D0] text-[#008531]'
+                                  : aiReport.regime.code === 'HIGH_VOL_STRESS'
+                                  ? 'bg-[#FFF1F3] border-[#FECDD3] text-[#E11D48]'
+                                  : 'bg-[#FFF9EB] border-[#FDE68A] text-[#B45309]'
+                              }`}
+                            >
+                              {aiReport.regime.labelThai}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          {(['SHORT', 'MEDIUM', 'LONG'] as TradeHorizon[]).map((h) => {
+                            const isSel = selectedHorizon === h;
+                            const p = isSel && activePlan ? activePlan : aiReport.timeframePlans![h];
+                            const badgeCls =
+                              p.action === 'ENTRY'
+                                ? 'bg-[#EEFCF3] text-[#008531] border-[#BBF7D0]'
+                                : p.action === 'WAIT'
+                                ? 'bg-[#FFF9EB] text-[#B45309] border-[#FDE68A]'
+                                : 'bg-[#FFF1F3] text-[#E11D48] border-[#FECDD3]';
+                            return (
+                              <button
+                                key={h}
+                                type="button"
+                                onClick={() => setSelectedHorizon(h)}
+                                className={`text-left rounded-2xl p-3 border transition cursor-pointer flex flex-col justify-between gap-2 ${
+                                  isSel
+                                    ? 'bg-[#111111] text-white border-[#111111] shadow-sm'
+                                    : 'bg-[#FAFBFD] text-[#111111] border-[#EAEEF4] hover:border-[#CBD5E1]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-[11px] font-black truncate">
+                                      {h === 'SHORT'
+                                        ? 'เทรดสั้น (1D–1M)'
+                                        : h === 'MEDIUM'
+                                        ? 'เทรดกลาง (3M–1Y)'
+                                        : 'เทรดยาว (3Y–MAX)'}
+                                    </div>
+                                    <div
+                                      className={`text-[10px] font-semibold truncate mt-0.5 ${
+                                        isSel ? 'text-white/75' : 'text-[#64748B]'
+                                      }`}
+                                    >
+                                      {p.strategyTagThai || p.trendThai}
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`text-xs font-black tabular-nums px-2 py-0.5 rounded-full shrink-0 ${
+                                      isSel
+                                        ? 'bg-[#5DF591] text-[#111111]'
+                                        : 'bg-white border border-[#EAEEF4] text-[#111111]'
+                                    }`}
+                                  >
+                                    {p.convictionScore}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                  <span
+                                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${badgeCls}`}
+                                  >
+                                    {p.actionLabelThai}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-bold tabular-nums ${
+                                      isSel ? 'text-[#5DF591]' : 'text-[#475569]'
+                                    }`}
+                                  >
+                                    R:R {p.riskReward}x
+                                    {p.winRatePct != null ? ` • ชนะ ${p.winRatePct}%` : ''}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Interactive 4-Pillar Radar + Clickable Factor Breakdown Inspector */}
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-center rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4">
                       <div className="md:col-span-5 flex flex-col items-center justify-center">
@@ -2536,6 +2664,50 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                         })}
                       </div>
                     </div>
+
+                    {/* Real-Time Quant Regime Telemetry Strip (ADX, CHOP, ER, VWAP 20D, Z-Score) */}
+                    {aiReport?.regime && (
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center tabular-nums">
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 py-2">
+                          <div className="text-[10px] font-bold text-[#64748B]">พลังเทรนด์ ADX</div>
+                          <div className="text-xs font-black text-[#111111] mt-0.5">
+                            {aiReport.regime.adx}
+                          </div>
+                        </div>
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 py-2">
+                          <div className="text-[10px] font-bold text-[#64748B]">ความแกว่ง CHOP</div>
+                          <div className="text-xs font-black text-[#111111] mt-0.5">
+                            {aiReport.regime.choppiness}
+                          </div>
+                        </div>
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 py-2">
+                          <div className="text-[10px] font-bold text-[#64748B]">VWAP (20D)</div>
+                          <div className="text-xs font-black text-[#111111] mt-0.5 truncate">
+                            {aiReport.regime.vwap20 ? formatAssetPrice(aiReport.regime.vwap20, asset) : '—'}
+                          </div>
+                        </div>
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 py-2">
+                          <div className="text-[10px] font-bold text-[#64748B]">Z-Score (สั้น/ยาว)</div>
+                          <div className="text-xs font-black text-[#111111] mt-0.5">
+                            {aiReport.regime.zShort >= 0 ? '+' : ''}
+                            {aiReport.regime.zShort} / {aiReport.regime.zLong >= 0 ? '+' : ''}
+                            {aiReport.regime.zLong}
+                          </div>
+                        </div>
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 py-2 col-span-2 sm:col-span-1">
+                          <div className="text-[10px] font-bold text-[#64748B]">
+                            {aiReport.regime.earningsDaysAway !== null
+                              ? 'วันประกาศงบ'
+                              : 'Efficiency (ER)'}
+                          </div>
+                          <div className="text-xs font-black text-[#111111] mt-0.5">
+                            {aiReport.regime.earningsDaysAway !== null
+                              ? `อีก ${aiReport.regime.earningsDaysAway} วัน`
+                              : `${Math.round(aiReport.regime.efficiencyRatio * 100)}%`}
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* RSI Semicircle Gauge + Live Price Range Scales Side-by-Side */}
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-stretch">

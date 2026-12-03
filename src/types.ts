@@ -225,6 +225,29 @@ export interface TimeframeTradePlan {
   invalidationThai: string;
   reasoningThai: string;
   planStepsThai: string[];
+  strategyTagThai?: string;
+  winRatePct?: number | null;
+  expectancyR?: number | null;
+  backtestTrades?: number;
+  suggestedAllocPct?: number;
+  riskMultiplierNoteThai?: string;
+}
+
+export type MarketRegimeCode = 'TRENDING' | 'RANGING' | 'HIGH_VOL_STRESS' | 'TRANSITION';
+
+export interface AIQuantRegimeTelemetry {
+  code: MarketRegimeCode;
+  labelThai: string;
+  adx: number;
+  choppiness: number;
+  efficiencyRatio: number;
+  annVolPct: number;
+  vwap20: number | null;
+  zShort: number;
+  zMed: number;
+  zLong: number;
+  earningsDaysAway: number | null;
+  epsBeatStreak: number;
 }
 
 export interface AIAnalysisReport {
@@ -246,6 +269,8 @@ export interface AIAnalysisReport {
   actionPlanThai: string;
   riskFactors: string[];
   timeframePlans?: Record<TradeHorizon, TimeframeTradePlan>;
+  regime?: AIQuantRegimeTelemetry;
+  quantEdgeThai?: string;
   computedIndicators?: {
     rsi14: number;
     ema20: number;
