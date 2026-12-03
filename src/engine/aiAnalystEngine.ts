@@ -1303,7 +1303,7 @@ export function runOnDeviceAIAnalyst(payload: {
       : 'MACD ยังอยู่แดนลบ';
 
   const candleNote = candlePatterns.length
-    ? ` แท่งเทียนล่าสุดเกิดรูปแบบ ${candlePatterns[0][0]} (${candlePatterns[0][1]})`
+    ? ` โมเมนตัมราคาล่าสุดเกิดรูปแบบ ${candlePatterns[0][0]} (${candlePatterns[0][1]})`
     : '';
   const pocNote = struct.poc ? ` จุดสะสมวอลุ่มหลัก (POC) อยู่ที่ ${fp(struct.poc)}` : '';
   const btNote = backtest

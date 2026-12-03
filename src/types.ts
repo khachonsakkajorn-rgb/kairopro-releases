@@ -423,6 +423,7 @@ export interface AlertNotificationItem {
 export interface UserGuidePrefs {
   watchlist: string[];
   costNotes: Record<string, number>;
+  assetMemos?: Record<string, string>;
   alerts: AlertRule[];
   notifications: AlertNotificationItem[];
   autoAlertWatchlistEntry: boolean;

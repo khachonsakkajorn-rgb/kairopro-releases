@@ -11,6 +11,10 @@ contextBridge.exposeInMainWorld('kairoDesktop', {
   setFeedUrl: (url) => ipcRenderer.invoke('kairo:setFeedUrl', url),
   translateTexts: (texts) => ipcRenderer.invoke('kairo:translateTexts', texts),
   updateTrayTicker: (text) => ipcRenderer.invoke('kairo:updateTrayTicker', text),
+  setTheme: (mode) => ipcRenderer.invoke('kairo:setTheme', mode),
+  getDesktopPrefs: () => ipcRenderer.invoke('kairo:getDesktopPrefs'),
+  setDesktopPrefs: (patch) => ipcRenderer.invoke('kairo:setDesktopPrefs', patch),
+  setBadgeCount: (count) => ipcRenderer.invoke('kairo:setBadgeCount', count),
   openExternal: (url) => ipcRenderer.invoke('kairo:openExternal', url),
   onUpdateStatus: (callback) => {
     if (typeof callback !== 'function') return () => {};

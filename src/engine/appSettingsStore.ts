@@ -7,12 +7,14 @@ import type {
 
 export type FontScaleOption = 'normal' | 'large' | 'xlarge';
 export type PowerModeOption = 'realtime' | 'eco';
+export type DisplayCurrencyOption = 'NATIVE' | 'THB';
 
 export interface AppRuntimeSettings {
   fontScale: FontScaleOption;
   powerMode: PowerModeOption;
   privacyHideBalances: boolean;
   soundEnabled: boolean;
+  displayCurrency: DisplayCurrencyOption;
 }
 
 export interface RecentAssetEntry {
@@ -34,6 +36,7 @@ export const DEFAULT_APP_SETTINGS: AppRuntimeSettings = {
   powerMode: 'realtime',
   privacyHideBalances: false,
   soundEnabled: true,
+  displayCurrency: 'NATIVE',
 };
 
 export function loadAppSettings(): AppRuntimeSettings {
@@ -49,6 +52,7 @@ export function loadAppSettings(): AppRuntimeSettings {
       powerMode: parsed?.powerMode === 'eco' ? 'eco' : 'realtime',
       privacyHideBalances: Boolean(parsed?.privacyHideBalances),
       soundEnabled: parsed?.soundEnabled !== false,
+      displayCurrency: parsed?.displayCurrency === 'THB' ? 'THB' : 'NATIVE',
     };
   } catch {
     return { ...DEFAULT_APP_SETTINGS };
@@ -117,6 +121,7 @@ interface CompactSyncPayload {
   ts: number;
   wl: string[];
   cn: Record<string, number>;
+  am?: Record<string, string>;
   tr: PortfolioTrade[];
   al: UserGuidePrefs['alerts'];
 }
@@ -124,8 +129,10 @@ interface CompactSyncPayload {
 export interface SyncedBundleData {
   watchlist: string[];
   costNotes: Record<string, number>;
+  assetMemos?: Record<string, string>;
   trades: PortfolioTrade[];
   alerts: UserGuidePrefs['alerts'];
+  settings?: Partial<AppRuntimeSettings>;
 }
 
 function utf8ToBase64(str: string): string {
@@ -154,6 +161,7 @@ export function encodeKairoSyncCode(prefs: UserGuidePrefs, trades: PortfolioTrad
     ts: Date.now(),
     wl: Array.isArray(prefs.watchlist) ? prefs.watchlist.slice(0, 120) : [],
     cn: prefs.costNotes && typeof prefs.costNotes === 'object' ? prefs.costNotes : {},
+    am: prefs.assetMemos && typeof prefs.assetMemos === 'object' ? prefs.assetMemos : undefined,
     tr: compactTrades,
     al: Array.isArray(prefs.alerts) ? prefs.alerts.slice(0, 80) : [],
   };
@@ -185,11 +193,13 @@ export function decodeKairoSyncCode(rawInput: string):
       : [];
     const costNotes =
       parsed.cn && typeof parsed.cn === 'object' && !Array.isArray(parsed.cn) ? parsed.cn : {};
+    const assetMemos =
+      parsed.am && typeof parsed.am === 'object' && !Array.isArray(parsed.am) ? parsed.am : {};
     const trades = Array.isArray(parsed.tr) ? parsed.tr : [];
     const alerts = Array.isArray(parsed.al) ? parsed.al : [];
     return {
       ok: true,
-      data: { watchlist, costNotes, trades, alerts },
+      data: { watchlist, costNotes, assetMemos, trades, alerts },
       counts: {
         trades: trades.length,
         watchlist: watchlist.length,
@@ -198,5 +208,45 @@ export function decodeKairoSyncCode(rawInput: string):
     };
   } catch {
     return { ok: false, error: 'ไม่สามารถอ่านรหัสซิงก์ได้ กรุณาคัดลอกให้ครบทุกตัวอักษร' };
+  }
+}
+
+export function parseFullBackupJson(rawJson: string):
+  | {
+      ok: true;
+      data: SyncedBundleData;
+      counts: { trades: number; watchlist: number; alerts: number };
+    }
+  | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, error: 'รูปแบบไฟล์ JSON ไม่ถูกต้อง' };
+    }
+    const watchlist = Array.isArray(parsed.watchlist)
+      ? parsed.watchlist.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const costNotes =
+      parsed.costNotes && typeof parsed.costNotes === 'object' ? parsed.costNotes : {};
+    const assetMemos =
+      parsed.assetMemos && typeof parsed.assetMemos === 'object' ? parsed.assetMemos : {};
+    const trades = Array.isArray(parsed.trades) ? parsed.trades : [];
+    const alerts = Array.isArray(parsed.alerts) ? parsed.alerts : [];
+    const settings =
+      parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : undefined;
+    if (watchlist.length === 0 && trades.length === 0 && alerts.length === 0) {
+      return { ok: false, error: 'ไม่พบข้อมูลพอร์ตหรือรายการโปรดในไฟล์สำรองนี้' };
+    }
+    return {
+      ok: true,
+      data: { watchlist, costNotes, assetMemos, trades, alerts, settings },
+      counts: {
+        trades: trades.length,
+        watchlist: watchlist.length,
+        alerts: alerts.length,
+      },
+    };
+  } catch {
+    return { ok: false, error: 'ไม่สามารถอ่านไฟล์สำรอง .json ได้' };
   }
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import QRCode from 'qrcode';
 import {
@@ -17,9 +17,12 @@ import {
   Copy,
   Check,
   Download,
+  Upload,
   Trash2,
   ShieldCheck,
   AlertCircle,
+  Banknote,
+  Laptop,
 } from 'lucide-react';
 import type { PortfolioTrade, UserGuidePrefs } from '../types';
 import {
@@ -28,6 +31,7 @@ import {
   type SyncedBundleData,
   decodeKairoSyncCode,
   encodeKairoSyncCode,
+  parseFullBackupJson,
 } from '../engine/appSettingsStore';
 
 interface AppSettingsModalProps {
@@ -65,6 +69,83 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
     msg: string;
   } | null>(null);
   const [cacheClearedMsg, setCacheClearedMsg] = useState<boolean>(false);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const isDesktop = Boolean(window.kairoDesktop?.isDesktop);
+  const [desktopPrefs, setDesktopPrefs] = useState<{
+    closeToTray: boolean;
+    openAtLogin: boolean;
+  }>({ closeToTray: true, openAtLogin: false });
+
+  useEffect(() => {
+    if (!open || !isDesktop || !window.kairoDesktop?.getDesktopPrefs) return;
+    window.kairoDesktop
+      .getDesktopPrefs()
+      .then((p) => {
+        if (p) setDesktopPrefs({ closeToTray: p.closeToTray, openAtLogin: p.openAtLogin });
+      })
+      .catch(() => {});
+  }, [open, isDesktop]);
+
+  const handleToggleDesktopPref = async (key: 'closeToTray' | 'openAtLogin') => {
+    if (!window.kairoDesktop?.setDesktopPrefs) return;
+    const nextVal = !desktopPrefs[key];
+    setDesktopPrefs((prev) => ({ ...prev, [key]: nextVal }));
+    try {
+      const saved = await window.kairoDesktop.setDesktopPrefs({ [key]: nextVal });
+      if (saved) {
+        setDesktopPrefs({ closeToTray: saved.closeToTray, openAtLogin: saved.openAtLogin });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleExportFullJson = () => {
+    const bundle = {
+      appName: 'KairoPro',
+      exportedAt: new Date().toISOString(),
+      watchlist: prefs.watchlist || [],
+      costNotes: prefs.costNotes || {},
+      assetMemos: prefs.assetMemos || {},
+      alerts: prefs.alerts || [],
+      trades: trades || [],
+      settings,
+    };
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `KairoPro-Full-Backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setImportFeedback({
+      type: 'ok',
+      msg: `บันทึกไฟล์สำรองทั้งแอปแล้ว (${trades.length} เทรด • ${prefs.watchlist.length} รายการโปรด)`,
+    });
+  };
+
+  const handleBackupFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = parseFullBackupJson(text);
+      if (!res.ok) {
+        setImportFeedback({ type: 'err', msg: res.error });
+        return;
+      }
+      onImportSyncedPrefs(res.data);
+      setImportFeedback({
+        type: 'ok',
+        msg: `กู้ข้อมูลจากไฟล์สำเร็จ! พอร์ต ${res.counts.trades} รายการ • รายการโปรด ${res.counts.watchlist} ตัว`,
+      });
+    } catch {
+      setImportFeedback({ type: 'err', msg: 'ไม่สามารถอ่านไฟล์สำรองได้' });
+    }
+  };
 
   useEffect(() => {
     if (open) setTab(initialTab);
@@ -325,6 +406,41 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() =>
+                      onUpdateSettings({
+                        displayCurrency: settings.displayCurrency === 'THB' ? 'NATIVE' : 'THB',
+                      })
+                    }
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Banknote
+                        className={`w-4 h-4 ${
+                          settings.displayCurrency === 'THB' ? 'text-[#00A83E]' : 'text-[#64748B]'
+                        }`}
+                      />
+                      <div>
+                        <div className="text-xs font-black text-[#111111]">
+                          แสดงราคาเป็นเงินบาท (฿ THB) ในหน้าตลาด
+                        </div>
+                        <div className="text-[10px] font-semibold text-[#64748B]">
+                          แปลงราคาหุ้นสหรัฐฯ/ทองคำเป็นบาทไทยทันทีเพื่อให้เปรียบเทียบง่าย
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-black shrink-0 ${
+                        settings.displayCurrency === 'THB'
+                          ? 'bg-[#5DF591] text-[#111111]'
+                          : 'bg-[#F4F6FA] text-[#64748B] border border-[#E2E8F0]'
+                      }`}
+                    >
+                      {settings.displayCurrency === 'THB' ? '฿ THB' : '$ ต้นทาง'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
                       onUpdateSettings({ privacyHideBalances: !settings.privacyHideBalances })
                     }
                     className="w-full p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer"
@@ -382,6 +498,64 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
                     </span>
                   </button>
                 </div>
+
+                {/* Desktop App Lifecycle Settings (only inside Electron Desktop App) */}
+                {isDesktop && (
+                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] divide-y divide-[#EAEEF4]">
+                    <div className="px-3.5 py-2 flex items-center gap-1.5 text-[11px] font-extrabold text-[#64748B]">
+                      <Laptop className="w-3.5 h-3.5 text-[#00A83E]" />
+                      <span>ตั้งค่าโปรแกรมบนคอมพิวเตอร์ (Desktop)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDesktopPref('openAtLogin')}
+                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-xs font-black text-[#111111]">
+                          เปิดอัตโนมัติเมื่อเปิดเครื่องคอมพิวเตอร์
+                        </div>
+                        <div className="text-[10px] font-semibold text-[#64748B]">
+                          เตรียมราคาตลาดและเฝ้าแจ้งเตือน TP/SL ตั้งแต่เริ่มใช้งานเครื่อง
+                        </div>
+                      </div>
+                      <span
+                        className={`w-10 h-6 rounded-full p-0.5 transition flex items-center shrink-0 ${
+                          desktopPrefs.openAtLogin
+                            ? 'bg-[#00C853] justify-end'
+                            : 'bg-[#CBD5E1] justify-start'
+                        }`}
+                      >
+                        <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDesktopPref('closeToTray')}
+                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-xs font-black text-[#111111]">
+                          กดปิดหน้าต่าง [X] ให้พับลง Menu Bar / System Tray
+                        </div>
+                        <div className="text-[10px] font-semibold text-[#64748B]">
+                          {desktopPrefs.closeToTray
+                            ? 'พับทำงานพื้นหลัง (รับแจ้งเตือนราคาต่อเนื่อง)'
+                            : 'ออกจากโปรแกรมทันทีเมื่อกดปิดหน้าต่าง'}
+                        </div>
+                      </div>
+                      <span
+                        className={`w-10 h-6 rounded-full p-0.5 transition flex items-center shrink-0 ${
+                          desktopPrefs.closeToTray
+                            ? 'bg-[#00C853] justify-end'
+                            : 'bg-[#CBD5E1] justify-start'
+                        }`}
+                      >
+                        <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                      </span>
+                    </button>
+                  </div>
+                )}
 
                 {/* Maintenance */}
                 <div className="flex items-center justify-between gap-2 pt-1">
@@ -505,6 +679,43 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
                         {importFeedback.msg}
                       </span>
                     )}
+                  </div>
+                </div>
+
+                {/* Full App Single-File Backup & Restore (.json) */}
+                <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-black text-[#111111]">
+                      สำรอง & กู้คืนข้อมูลทั้งแอป (ไฟล์เดียว .json)
+                    </div>
+                    <div className="text-[10.5px] font-medium text-[#64748B]">
+                      รวมพอร์ต + รายการโปรด + โน้ต + แจ้งเตือน + ตั้งค่าแอปครบทุกอย่าง
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleExportFullJson}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white hover:bg-[#F4F6FA] border border-[#DCE3EC] text-[11px] font-extrabold text-[#111111] cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#00A83E]" />
+                      <span>ส่งออก .json</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => backupFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#111111] hover:bg-[#262626] text-white text-[11px] font-extrabold cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#5DF591]" />
+                      <span>กู้คืน .json</span>
+                    </button>
+                    <input
+                      ref={backupFileInputRef}
+                      type="file"
+                      accept="application/json,.json"
+                      onChange={handleBackupFileSelected}
+                      className="hidden"
+                    />
                   </div>
                 </div>
               </div>

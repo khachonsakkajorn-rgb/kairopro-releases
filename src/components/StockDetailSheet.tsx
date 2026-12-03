@@ -37,6 +37,7 @@ import {
   FileText,
   Wallet,
   Share2,
+  StickyNote,
 } from 'lucide-react';
 import {
   AIAnalysisReport,
@@ -53,6 +54,7 @@ import {
   UniverseAssetItem,
 } from '../types';
 import { InteractiveChart } from './InteractiveChart';
+import { GlossaryHint } from './GlossaryHint';
 import { generateShareSnapshotBlob } from '../utils/shareSnapshotCard';
 import { AssetLogoAvatar, PriceFlashSpan, SessionBadge } from './SignalScannerView';
 import {
@@ -66,6 +68,7 @@ import {
   RsiGaugeSVG,
   TechnicalMatrixSVG,
   TradeRangeTrackSVG,
+  type FactorKey,
 } from './VisualWidgets';
 import { computeForexPositionSizing } from '../engine/assetClassQuant';
 import { resolveLockedAIPlan } from '../engine/aiPlanLockStore';
@@ -88,11 +91,13 @@ interface StockDetailSheetProps {
   holding?: PortfolioHolding | null;
   isStarred: boolean;
   savedCost?: number;
+  savedMemo?: string;
   geminiApiKey?: string;
   onSaveGeminiKey: (key: string) => void;
   onBack: () => void;
   onToggleStar: () => void;
   onSaveCostNote: (cost: number | null) => void;
+  onSaveAssetMemo?: (memo: string | null) => void;
   onOpenCreateAlert: () => void;
   onQuickSetPlanAlerts?: (tp1: number, sl: number) => void;
 }
@@ -145,7 +150,7 @@ function formatThaiDateShort(tsSec: number | null): string | null {
  * Clean visual metric tile with optional mini progress bar or color status dot.
  */
 const MetricVisualTile: React.FC<{
-  label: string;
+  label: React.ReactNode;
   value: string;
   sub?: string;
   accent?: 'green' | 'red' | 'amber' | 'neutral';
@@ -196,15 +201,21 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   holding,
   isStarred,
   savedCost,
+  savedMemo = '',
   geminiApiKey,
   onBack,
   onToggleStar,
   onSaveCostNote,
+  onSaveAssetMemo,
   onOpenCreateAlert,
   onQuickSetPlanAlerts,
 }) => {
   const [timeframe, setTimeframe] = useState<Timeframe>('3M');
   const [selectedHorizon, setSelectedHorizon] = useState<TradeHorizon>('MEDIUM');
+  const [heroRightTab, setHeroRightTab] = useState<'PLAN' | 'SIZER'>('PLAN');
+  const [detailBentoTab, setDetailBentoTab] = useState<'SIGNALS' | 'FUNDAMENTALS' | 'NEWS'>('SIGNALS');
+  const [selectedFactorKey, setSelectedFactorKey] = useState<FactorKey>('technical');
+  const [newsFilter, setNewsFilter] = useState<'ALL' | 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE'>('ALL');
   const [hoverPrice, setHoverPrice] = useState<number | null>(null);
   const [hoverLabel, setHoverLabel] = useState<string | null>(null);
 
@@ -232,7 +243,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const [showFullAbout, setShowFullAbout] = useState<boolean>(false);
   const [showDivTools, setShowDivTools] = useState<boolean>(false);
   const [showAllInstitutions, setShowAllInstitutions] = useState<boolean>(false);
-  const [showCostForm, setShowCostForm] = useState<boolean>(Boolean(savedCost));
+  const [showCostForm, setShowCostForm] = useState<boolean>(Boolean(savedCost || savedMemo));
 
   const [divCalcMode, setDivCalcMode] = useState<'BUDGET_THB' | 'SHARES' | 'TARGET_MONTHLY'>('BUDGET_THB');
   const [divCalcInput, setDivCalcInput] = useState<string>('100000');
@@ -240,6 +251,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const [divHistoryRange, setDivHistoryRange] = useState<'1Y' | '3Y' | '5Y' | 'ALL'>('3Y');
 
   const [costInput, setCostInput] = useState<string>(savedCost ? String(savedCost) : '');
+  const [memoInput, setMemoInput] = useState<string>(savedMemo || '');
   const [planBudgetTHB, setPlanBudgetTHB] = useState<string>('30000');
   const [stockSimMode, setStockSimMode] = useState<'LUMP' | 'DCA'>('LUMP');
   const [stockTranches, setStockTranches] = useState<1 | 2 | 3>(2);
@@ -320,9 +332,14 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
       setMarketSnapshot(null);
       setDividendReport(null);
       setCostInput(savedCost ? String(savedCost) : '');
-      setShowCostForm(Boolean(savedCost));
+      setMemoInput(savedMemo || '');
+      setShowCostForm(Boolean(savedCost || savedMemo));
       setTimeframe('3M');
       setSelectedHorizon('MEDIUM');
+      setHeroRightTab('PLAN');
+      setDetailBentoTab('SIGNALS');
+      setSelectedFactorKey('technical');
+      setNewsFilter('ALL');
       setShowPlanSteps(false);
       setShowAiNarrative(false);
       setShowFullAbout(false);
@@ -935,8 +952,107 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const mPb = marketSnapshot?.priceToBook ?? asset.priceToBook ?? null;
   const mBeta = marketSnapshot?.beta1Y ?? asset.beta1Y ?? null;
 
-  const visibleNews = newsExpanded ? news : news.slice(0, 4);
   const hasEnglishNews = news.some((n) => n.lang !== 'TH' && !/[\u0E00-\u0E7F]/.test(n.title));
+  const newsSentimentStats = useMemo(() => {
+    let pos = 0;
+    let neu = 0;
+    let neg = 0;
+    for (const item of news) {
+      if (item.sentiment === 'POSITIVE') pos += 1;
+      else if (item.sentiment === 'NEGATIVE') neg += 1;
+      else neu += 1;
+    }
+    const total = news.length;
+    return {
+      pos,
+      neu,
+      neg,
+      total,
+      posPct: total > 0 ? Math.round((pos / total) * 100) : 0,
+      neuPct: total > 0 ? Math.round((neu / total) * 100) : 0,
+      negPct: total > 0 ? Math.max(0, 100 - Math.round((pos / total) * 100) - Math.round((neu / total) * 100)) : 0,
+    };
+  }, [news]);
+
+  const filteredNews = useMemo(() => {
+    if (newsFilter === 'ALL') return news;
+    return news.filter((n) => (n.sentiment || 'NEUTRAL') === newsFilter);
+  }, [news, newsFilter]);
+
+  const visibleNews = newsExpanded ? filteredNews : filteredNews.slice(0, 6);
+
+  const factorInsights = useMemo(() => {
+    const techScore = Math.round(aiReport?.factorScores?.technical ?? effectiveSig.score);
+    const momScore = Math.round(aiReport?.factorScores?.momentum ?? effectiveSig.score);
+    const fundScore = Math.round(aiReport?.factorScores?.fundamental ?? 60);
+    const sentScore = Math.round(aiReport?.factorScores?.sentiment ?? 55);
+
+    const trendLbl = effectiveSig.trendThai || 'โครงสร้างราคาตามแนวโน้มตลาดจริง';
+
+    const emaTxt =
+      effectiveSig.ema50 > 0
+        ? liveMainPrice >= effectiveSig.ema50
+          ? 'ยืนเหนือ EMA50'
+          : 'ต่ำกว่าเส้น EMA50'
+        : 'คำนวณตามราคาปิดจริง';
+    const rsiTxt =
+      effectiveSig.rsi14 >= 70
+        ? `RSI ${effectiveSig.rsi14} (โซนร้อนแรง/ระวังย่อ)`
+        : effectiveSig.rsi14 <= 35
+        ? `RSI ${effectiveSig.rsi14} (โซนขายมากเกิน/มีลุ้นเด้ง)`
+        : `RSI ${effectiveSig.rsi14} (โซนสมดุล)`;
+
+    const fundTxt = isForex
+      ? `ATR เฉลี่ย ~${fxAtrPips.toLocaleString()} pips/วัน • สภาพคล่องตลาดโลกสูง`
+      : [
+          mPe !== null ? `P/E ${mPe}x` : null,
+          asset.roe !== null ? `ROE ${asset.roe}%` : null,
+          asset.revenueGrowthYoY !== null ? `รายได้โต ${asset.revenueGrowthYoY > 0 ? '+' : ''}${asset.revenueGrowthYoY}%` : null,
+        ]
+          .filter(Boolean)
+          .join(' • ') || 'กำลังดึงงบและมูลค่าจากตลาดจริง';
+
+    const sentTxt =
+      newsSentimentStats.total > 0
+        ? `ข่าวล่าสุด ${newsSentimentStats.total} ข่าว (เชิงบวก ${newsSentimentStats.pos} • เป็นกลาง ${newsSentimentStats.neu} • เชิงลบ ${newsSentimentStats.neg})`
+        : 'ติดตามกระแสข่าวและเรตติ้งนักวิเคราะห์แบบเรียลไทม์';
+
+    return [
+      {
+        key: 'technical' as const,
+        label: 'กราฟเทคนิค',
+        score: techScore,
+        detail: `${trendLbl} • ${emaTxt}`,
+      },
+      {
+        key: 'momentum' as const,
+        label: 'โมเมนตัม',
+        score: momScore,
+        detail: `${rsiTxt} • MACD ${effectiveSig.macdHistogram >= 0 ? 'บวก' : 'ลบ'}`,
+      },
+      {
+        key: 'fundamental' as const,
+        label: isForex ? 'โครงสร้างตลาด' : 'งบการเงิน',
+        score: fundScore,
+        detail: fundTxt,
+      },
+      {
+        key: 'sentiment' as const,
+        label: 'ข่าว & กระแส',
+        score: sentScore,
+        detail: sentTxt,
+      },
+    ];
+  }, [
+    aiReport,
+    effectiveSig,
+    isForex,
+    fxAtrPips,
+    mPe,
+    asset.roe,
+    asset.revenueGrowthYoY,
+    newsSentimentStats,
+  ]);
 
   // Live real-time recalculation of the user's holding in this asset (if owned in Portfolio)
   const liveHolding = useMemo(() => {
@@ -966,19 +1082,17 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   }, [holding, fxRate, liveMainPrice, liveMainChangePct]);
 
   return (
-    <div className="space-y-4">
-      {/* PRO 2-COLUMN BENTO COCKPIT (ZERO DUPLICATE HEADER STRIP!) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-        {/* ════════════════════════════════════════════════════════════════
-            LEFT COLUMN (8 COLS): UNIFIED HERO + MY POSITION + AI + KPIs + PROFILE
-            ════════════════════════════════════════════════════════════════ */}
-        <div className="lg:col-span-8 space-y-4 sm:space-y-5 min-w-0">
-          {/* 1. UNIFIED HERO CARD (BACK + ACTIONS + ASSET HEADER + LIVE CHART IN ONE CLEAN FRAME) */}
+    <div className="space-y-5">
+      {/* ════════════════════════════════════════════════════════════════
+          1. HERO VISUAL COCKPIT (LEFT: SMOOTH REAL-TIME CURVE | RIGHT: AI PLAN + SIZER)
+          ════════════════════════════════════════════════════════════════ */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <div className="lg:col-span-7 space-y-4 min-w-0 flex flex-col">
           <motion.section
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2 }}
-            className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-6 shadow-[0_2px_18px_rgba(17,17,17,0.025)] space-y-4"
+            className="flex-1 rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-6 shadow-[0_2px_18px_rgba(17,17,17,0.025)] space-y-4"
           >
             {/* Clean Top Control Row Inside the Unified Asset Frame */}
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F1F5F9]">
@@ -1020,10 +1134,10 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowCostForm((v) => !v)}
-                  title="จดต้นทุนของฉัน"
-                  aria-label="จดต้นทุนของฉัน"
+                  title="จดต้นทุน & โน้ตส่วนตัว"
+                  aria-label="จดต้นทุนและโน้ตส่วนตัว"
                   className={`w-9 h-9 rounded-full border flex items-center justify-center transition cursor-pointer ${
-                    myCostVal !== null || showCostForm
+                    myCostVal !== null || Boolean(savedMemo) || showCostForm
                       ? 'bg-[#111111] border-[#111111] text-[#5DF591]'
                       : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#EAEEF4] text-[#64748B]'
                   }`}
@@ -1225,219 +1339,1472 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
           </motion.section>
 
           {isForex && <ForexMarketZonesBar compact />}
+        </div>
 
-          {/* 1.5 MY PORTFOLIO POSITION CARD (AUTOMATICALLY SHOWN WHEN USER HOLDS THIS ASSET!) */}
-          {liveHolding && (
-            <motion.section
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2 }}
-              className="rounded-3xl bg-[#111111] text-white p-4 sm:p-6 shadow-[0_8px_28px_rgba(17,17,17,0.14)] space-y-4"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-2xl bg-[#5DF591] text-[#111111] flex items-center justify-center shrink-0">
-                    <Wallet className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-black text-white leading-tight">
-                      สินทรัพย์ในพอร์ตของคุณ
-                    </div>
-                    <div className="text-xs font-semibold text-[#94A3B8] mt-0.5 tabular-nums">
-                      ถืออยู่ {formatShares(liveHolding.shares)}{' '}
-                      {isForex ? 'หน่วย' : 'หุ้น'} • สัดส่วน {liveHolding.weightPct.toFixed(1)}% ของพอร์ต
-                    </div>
-                  </div>
+        {/* ════════════════════════════════════════════════════════════════
+            HERO RIGHT (5 COLS): UNIFIED AI PLAN + POSITION SIZER COCKPIT
+            ════════════════════════════════════════════════════════════════ */}
+        <div className="lg:col-span-5 min-w-0 flex flex-col">
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.03 }}
+            className="flex-1 rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_18px_rgba(17,17,17,0.03)] space-y-4 flex flex-col justify-between"
+          >
+            <div className="space-y-4">
+              {/* Cockpit Top Bar: Sliding Mode Switcher + Contextual Action Icons */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-grid grid-cols-2 p-1 rounded-2xl bg-[#F4F6FA] border border-[#EAEEF4]">
+                  {(
+                    [
+                      { id: 'PLAN' as const, label: 'แผนเทรด AI', icon: Sparkles },
+                      { id: 'SIZER' as const, label: isForex ? 'คำนวณ Lot' : 'คำนวณงบ', icon: Calculator },
+                    ]
+                  ).map((t) => {
+                    const active = heroRightTab === t.id;
+                    const Icon = t.icon;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setHeroRightTab(t.id)}
+                        className={`relative px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          active ? 'text-white' : 'text-[#64748B] hover:text-[#111111]'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="kairo-hero-right-tab"
+                            transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                            className="kairo-spring-pill absolute inset-0 rounded-xl shadow-2xs"
+                          />
+                        )}
+                        <Icon className={`w-3.5 h-3.5 relative z-10 ${active ? 'text-[#5DF591]' : ''}`} />
+                        <span className="relative z-10 whitespace-nowrap">{t.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                <div className="text-left sm:text-right shrink-0">
-                  <div className="text-2xl font-black text-white tabular-nums tracking-tight">
-                    {formatCurrency(liveHolding.marketValueNative, liveHolding.currency)}
+                {heroRightTab === 'PLAN' ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activePlan && onQuickSetPlanAlerts && (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.94 }}
+                        onClick={() => {
+                          onQuickSetPlanAlerts(activePlan.takeProfit1, activePlan.stopLoss);
+                          setQuickAlertDone(true);
+                          setTimeout(() => setQuickAlertDone(false), 2600);
+                        }}
+                        title="ตั้งแจ้งเตือนราคาที่จุดเป้าขายและตัดขาดทุนตามแผน AI"
+                        className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 border text-[11px] font-extrabold transition cursor-pointer shrink-0 ${
+                          quickAlertDone
+                            ? 'bg-[#E8FBF0] border-[#BBF7D0] text-[#009939]'
+                            : 'bg-[#FAFBFD] hover:bg-[#E8FBF0] border-[#EAEEF4] text-[#111111]'
+                        }`}
+                      >
+                        {quickAlertDone ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#009939]" />
+                            <span>ตั้งแล้ว</span>
+                          </>
+                        ) : (
+                          <>
+                            <BellPlus className="w-3.5 h-3.5 text-[#00B843]" />
+                            <span>เตือน</span>
+                          </>
+                        )}
+                      </motion.button>
+                    )}
+
+                    {activePlan && (
+                      <button
+                        type="button"
+                        onClick={() => setPlanRefreshNonce((n) => n + 1)}
+                        title="วิเคราะห์แผน AI ใหม่จากราคาล่าสุด"
+                        aria-label="วิเคราะห์แผน AI ใหม่"
+                        className="w-8 h-8 rounded-full flex items-center justify-center bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E2E7EE] text-[#475569] hover:text-[#111111] transition cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {activePlan && (
+                      <button
+                        type="button"
+                        onClick={handleCopyPlan}
+                        title={copiedPlan ? 'คัดลอกแผนแล้ว' : 'คัดลอกแผนเทรด'}
+                        aria-label={copiedPlan ? 'คัดลอกแผนแล้ว' : 'คัดลอกแผนเทรด'}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center border transition cursor-pointer ${
+                          copiedPlan
+                            ? 'bg-[#E8FBF0] border-[#BBF7D0] text-[#009939]'
+                            : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#E2E7EE] text-[#111111]'
+                        }`}
+                      >
+                        {copiedPlan ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
                   </div>
-                  {liveHolding.currency === 'USD' && (
-                    <div className="text-xs font-bold text-[#94A3B8] tabular-nums">
-                      ≈ {formatCurrency(liveHolding.marketValueTHB, 'THB', 0, 0)}
-                    </div>
-                  )}
-                </div>
+                ) : (
+                  <span className="text-xs font-black text-[#008531] bg-[#E8FBF0] px-2.5 py-1 rounded-full tabular-nums shrink-0">
+                    {isForex && fxSizing
+                      ? `${fxSizing.totalLots.toFixed(2)} Lot`
+                      : `${formatShares(estShares)} ${
+                          asset.category === 'CRYPTO'
+                            ? asset.symbol.replace(/USD$/i, '')
+                            : asset.category === 'GOLD'
+                            ? 'หน่วย'
+                            : 'หุ้น'
+                        }`}
+                  </span>
+                )}
               </div>
 
-              {/* Weight Progress Bar */}
-              <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#5DF591] transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(4, liveHolding.weightPct))}%` }}
-                />
-              </div>
+              {heroRightTab === 'PLAN' ? (
+                !activePlan ? (
+                  <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+                    <Loader2 className="w-5 h-5 animate-spin text-[#00B843]" />
+                    <span>กำลังคำนวณแผนเทรดจากข้อมูลตลาดจริง...</span>
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    {aiReport?.timeframePlans && (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(['SHORT', 'MEDIUM', 'LONG'] as TradeHorizon[]).map((h) => {
+                          const isSelected = selectedHorizon === h;
+                          const p = isSelected ? activePlan : aiReport.timeframePlans![h];
+                          const dotColor =
+                            p.action === 'ENTRY'
+                              ? 'bg-[#00C853]'
+                              : p.action === 'WAIT'
+                              ? 'bg-[#F59E0B]'
+                              : 'bg-[#EB3B5A]';
+                          return (
+                            <button
+                              key={h}
+                              type="button"
+                              onClick={() => setSelectedHorizon(h)}
+                              title={`${p.labelThai} • ${p.actionLabelThai}`}
+                              className={`rounded-2xl px-2.5 py-2 flex flex-col gap-1 border transition cursor-pointer min-w-0 text-left ${
+                                isSelected
+                                  ? 'bg-[#111111] text-white border-[#111111] shadow-xs'
+                                  : 'bg-[#F4F6FA] text-[#111111] border-[#EAEEF4] hover:border-[#CFD8E3]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1 w-full">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-black truncate">
+                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                                  {h === 'SHORT' ? 'สั้น' : h === 'MEDIUM' ? 'กลาง' : 'ยาว'}
+                                </span>
+                                <span
+                                  className={`text-[11px] font-black tabular-nums ${
+                                    isSelected ? 'text-[#5DF591]' : 'text-[#475569]'
+                                  }`}
+                                >
+                                  {p.convictionScore}
+                                </span>
+                              </div>
+                              <span
+                                className={`text-[10px] font-semibold truncate ${
+                                  isSelected ? 'text-white/70' : 'text-[#94A3B8]'
+                                }`}
+                              >
+                                {h === 'SHORT' ? '1D–1M' : h === 'MEDIUM' ? '3M–1Y' : '3Y+'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
-              {/* 4 Key Position Metrics Grid (Fits cleanly on 375px iPhone & MacBook!) */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 min-w-0">
-                  <div className="text-[11px] font-bold text-[#94A3B8]">ต้นทุนเฉลี่ย</div>
-                  <div className="text-sm sm:text-base font-black text-white mt-0.5 tabular-nums truncate">
-                    {formatCurrency(liveHolding.avgCost, liveHolding.currency)}
-                  </div>
-                  <div className="text-[10px] font-semibold text-[#94A3B8] tabular-nums truncate mt-0.5">
-                    ทุนรวม {formatCurrency(liveHolding.totalCostTHB, 'THB', 0, 0)}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 min-w-0">
-                  <div className="text-[11px] font-bold text-[#94A3B8]">ราคาปัจจุบัน</div>
-                  <div className="text-sm sm:text-base font-black text-white mt-0.5 tabular-nums truncate">
-                    {formatAssetPrice(liveMainPrice, asset)}
-                  </div>
-                  <div
-                    className={`text-[10px] font-extrabold tabular-nums mt-0.5 ${
-                      up ? 'text-[#5DF591]' : 'text-[#FDA4AF]'
-                    }`}
-                  >
-                    วันนี้ {formatPercent(liveMainChangePct)}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 min-w-0">
-                  <div className="text-[11px] font-bold text-[#94A3B8]">กำไร/ขาดทุนรวม</div>
-                  <div
-                    className={`text-sm sm:text-base font-black mt-0.5 tabular-nums truncate ${
-                      liveHolding.unrealizedPnlNative >= 0 ? 'text-[#5DF591]' : 'text-[#FDA4AF]'
-                    }`}
-                  >
-                    {liveHolding.unrealizedPnlNative >= 0 ? '+' : ''}
-                    {formatCurrency(liveHolding.unrealizedPnlTHB, 'THB', 0, 0)}
-                  </div>
-                  <div
-                    className={`text-[11px] font-extrabold tabular-nums mt-0.5 ${
-                      liveHolding.unrealizedPnlPct >= 0 ? 'text-[#5DF591]' : 'text-[#FDA4AF]'
-                    }`}
-                  >
-                    {formatPercent(liveHolding.unrealizedPnlPct)}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 min-w-0">
-                  <div className="text-[11px] font-bold text-[#94A3B8]">
-                    {liveHolding.estAnnualDivTHB > 0 ? 'กำไรวันนี้ / ปันผลปี' : 'กำไร/ขาดทุนวันนี้'}
-                  </div>
-                  <div
-                    className={`text-sm sm:text-base font-black mt-0.5 tabular-nums truncate ${
-                      liveHolding.todayPnlTHB >= 0 ? 'text-[#5DF591]' : 'text-[#FDA4AF]'
-                    }`}
-                  >
-                    {liveHolding.todayPnlTHB >= 0 ? '+' : ''}
-                    {formatCurrency(liveHolding.todayPnlTHB, 'THB', 0, 0)}
-                  </div>
-                  <div className="text-[10px] font-semibold text-[#94A3B8] tabular-nums truncate mt-0.5">
-                    {liveHolding.estAnnualDivTHB > 0
-                      ? `ปันผล ~${formatCurrency(liveHolding.estAnnualDivTHB, 'THB', 0, 0)}/ปี`
-                      : `ซื้อ ${liveHolding.buyCount} ครั้ง`}
-                  </div>
-                </div>
-              </div>
-            </motion.section>
-          )}
-
-          {/* 2. ALWAYS-VISIBLE VISUAL AI INTELLIGENCE & RISK COCKPIT */}
-          <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-6 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-5">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-2xl bg-[#111111] text-[#5DF591] flex items-center justify-center shrink-0">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-base font-black text-[#111111] leading-tight">
-                    AI วิเคราะห์เชิงลึก & สัญญาณกราฟ
-                  </h2>
-                  {activePlan && (
-                    <span
-                      className={`text-xs font-bold ${
+                    {/* Unified Verdict + Honest R:R Strip */}
+                    <div
+                      className={`rounded-2xl p-3.5 border space-y-2.5 ${
                         activePlan.action === 'ENTRY'
-                          ? 'text-[#009939]'
+                          ? 'bg-[#EEFCF3] border-[#BBF7D0]'
                           : activePlan.action === 'WAIT'
-                          ? 'text-[#B45309]'
-                          : 'text-[#E11D48]'
+                          ? 'bg-[#FFF9EB] border-[#FDE68A]'
+                          : 'bg-[#FFF1F3] border-[#FECDD3]'
                       }`}
                     >
-                      {activePlan.labelThai}: {activePlan.actionLabelThai} • {activePlan.trendThai}
-                    </span>
-                  )}
-                </div>
-              </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div
+                            className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                              activePlan.action === 'ENTRY'
+                                ? 'bg-[#5DF591] text-[#111111]'
+                                : activePlan.action === 'WAIT'
+                                ? 'bg-[#FEF3C7] text-[#B45309]'
+                                : 'bg-[#FFE4E8] text-[#E11D48]'
+                            }`}
+                          >
+                            {activePlan.action === 'ENTRY' ? (
+                              <CheckCircle2 className="w-4 h-4" />
+                            ) : activePlan.action === 'WAIT' ? (
+                              <Clock className="w-4 h-4" />
+                            ) : (
+                              <AlertTriangle className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-[#111111] truncate">
+                              {activePlan.actionLabelThai}
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#64748B] truncate">
+                              {activePlan.trendThai}
+                            </div>
+                          </div>
+                        </div>
+                        <MiniScoreRing score={activePlan.convictionScore} size={34} strokeWidth={3} />
+                      </div>
 
-              <div className="flex items-center gap-2">
-                {activePlan && (
-                  <MiniScoreRing score={activePlan.convictionScore} size={38} strokeWidth={3.4} />
-                )}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span
+                          title={activePlan.durationBasisThai}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] font-extrabold text-[#111111]"
+                        >
+                          <Timer className="w-3.5 h-3.5 text-[#00B843]" />
+                          <span>{activePlan.estimatedDurationThai}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#111111] text-[#5DF591] text-[11px] font-black tabular-nums">
+                          <span>คุ้มค่า R:R {activePlan.riskReward}x</span>
+                          <GlossaryHint term="RR" darkBg />
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Trade Geometry Visual Track */}
+                    <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 pt-2.5 pb-1.5">
+                      <TradeRangeTrackSVG
+                        asset={asset}
+                        currentPrice={liveMainPrice}
+                        stopLoss={activePlan.stopLoss}
+                        entryLow={activePlan.entryLow}
+                        entryHigh={activePlan.entryHigh}
+                        tp1={activePlan.takeProfit1}
+                        tp2={activePlan.takeProfit2}
+                      />
+                    </div>
+
+                    {/* 3 Plain-Thai Price Tiles */}
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-2xl bg-[#FFF9EB] border border-[#FDE68A] p-2.5 min-w-0">
+                        <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#B45309]">
+                          <Target className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            {activePlan.action === 'EXIT' ? 'แนวรับเฝ้าระวัง' : 'โซนเข้าซื้อ'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
+                          {formatAssetPrice(activePlan.entryLow, asset)}
+                        </div>
+                        <div className="text-[10px] font-bold text-[#94A3B8] tabular-nums truncate">
+                          – {formatAssetPrice(activePlan.entryHigh, asset)}
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2.5 min-w-0">
+                        <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#009939]">
+                          <TrendingUp className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            {activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าทำกำไร'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
+                          {formatAssetPrice(activePlan.takeProfit1, asset)}
+                        </div>
+                        <div className="text-[10px] font-bold text-[#0284C7] tabular-nums truncate">
+                          {isForex ? `+${planTp1Pips}p • ` : 'ถัดไป '}
+                          {formatAssetPrice(activePlan.takeProfit2, asset)}
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl bg-[#FFF6F7] border border-[#FECDD3] p-2.5 min-w-0">
+                        <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#E11D48]">
+                          <ShieldAlert className="w-3 h-3 shrink-0" />
+                          <span className="truncate">ตัดขาดทุน</span>
+                        </div>
+                        <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
+                          {formatAssetPrice(activePlan.stopLoss, asset)}
+                        </div>
+                        <div className="text-[10px] font-bold text-[#E11D48] tabular-nums truncate">
+                          {isForex ? `-${planSlPips} pips` : activePlan.timeframeHint}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Collapsible 3-Step Execution Checklist */}
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowPlanSteps((v) => !v)}
+                        className="w-full py-2 px-3 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] flex items-center justify-between text-xs font-extrabold text-[#475569] transition cursor-pointer"
+                      >
+                        <span>วิธีทำตามแผนนี้ (3 ขั้นตอน)</span>
+                        <ChevronDown
+                          className={`w-4 h-4 transition-transform duration-200 ${
+                            showPlanSteps ? 'rotate-180 text-[#111111]' : ''
+                          }`}
+                        />
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {showPlanSteps && (
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.18 }}
+                            className="overflow-hidden"
+                          >
+                            <div className="mt-2 rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2">
+                              <p className="text-xs text-[#475569] font-semibold leading-relaxed">
+                                {activePlan.reasoningThai}
+                              </p>
+                              <ol className="space-y-1.5 text-xs text-[#111111]">
+                                {activePlan.planStepsThai.map((st, idx) => (
+                                  <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                                    <span className="w-4 h-4 rounded-full bg-[#111111] text-[#5DF591] text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                                      {idx + 1}
+                                    </span>
+                                    <span>{st}</span>
+                                  </li>
+                                ))}
+                              </ol>
+                              <div className="text-[11px] text-[#64748B] pt-1.5 border-t border-[#EAEEF4]">
+                                {activePlan.invalidationThai}
+                              </div>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </div>
+                )
+              ) : isForex && fxSizing ? (
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-[#64748B]">
+                      <span>ทุนในพอร์ต Forex (Equity)</span>
+                      <span className="text-[#111111] font-extrabold tabular-nums">
+                        ≈ ${fxSizing.equityUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+                      </span>
+                    </div>
+                    <div className="bg-[#FAFBFD] rounded-2xl border border-[#EAEEF4] px-3.5 py-2 flex items-center gap-2">
+                      <span className="text-sm font-black text-[#111111]">฿</span>
+                      <input
+                        type="number"
+                        min="100"
+                        step="500"
+                        value={planBudgetTHB}
+                        onChange={(e) => setPlanBudgetTHB(e.target.value)}
+                        className="w-full bg-transparent text-sm font-black text-[#111111] tabular-nums focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold text-[#64748B]">ความเสี่ยง (% Risk)</span>
+                      <div className="flex items-center gap-1">
+                        {[0.5, 1, 2, 3, 5].map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setFxRiskPct(r)}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
+                              fxRiskPct === r
+                                ? 'bg-[#5DF591] text-[#111111]'
+                                : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
+                            }`}
+                          >
+                            {r}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold text-[#64748B]">เลเวอเรจ</span>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {[50, 100, 200, 500, 1000].map((lv) => (
+                          <button
+                            key={lv}
+                            type="button"
+                            onClick={() => setFxLeverage(lv)}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
+                              fxLeverage === lv
+                                ? 'bg-[#111111] text-white'
+                                : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
+                            }`}
+                          >
+                            1:{lv}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold text-[#64748B]">แบ่งไม้เข้า</span>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3].map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() => setFxSplitOrders(cnt)}
+                            className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
+                              fxSplitOrders === cnt
+                                ? 'bg-[#111111] text-white'
+                                : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
+                            }`}
+                          >
+                            {cnt} ไม้
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10.5px] font-extrabold text-[#64748B]">
+                      <span>จุดออกไม้แนะนำ ({fxSizing.orders} ไม้ × {fxSizing.perOrderLot.toFixed(2)} Lot)</span>
+                      <span className="text-[#E11D48] tabular-nums">
+                        SL {formatAssetPrice(activePlan?.stopLoss ?? liveMainPrice, asset)} ({fxSizing.slPips}p)
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {fxSizing.entryLadder.map((step) => (
+                        <div
+                          key={step.orderIndex}
+                          className="flex items-center justify-between text-[11px] bg-white rounded-xl px-2.5 py-1.5 border border-[#EAEEF4] tabular-nums"
+                        >
+                          <span className="font-bold text-[#475569]">{step.roleThai}</span>
+                          <div className="flex items-center gap-2 font-black text-[#111111]">
+                            <span>@ {formatAssetPrice(step.price, asset)}</span>
+                            <span className="text-[#008531] bg-[#E8FBF0] px-1.5 py-0.5 rounded-md text-[10px]">
+                              {step.lots.toFixed(2)} Lot
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+                    <div className="rounded-xl bg-[#FAFBFD] border border-[#EAEEF4] p-2">
+                      <div className="text-[10px] font-bold text-[#64748B]">Margin ที่ใช้ (1:{fxLeverage})</div>
+                      <div className="font-black text-[#111111] mt-0.5">
+                        ฿{fxSizing.marginRequiredTHB.toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#FAFBFD] border border-[#EAEEF4] p-2 text-right">
+                      <div className="text-[10px] font-bold text-[#64748B]">Margin Level ({fxSizing.safetyLabelThai})</div>
+                      <div className="font-black text-[#009939] mt-0.5">
+                        {fxSizing.marginLevelPct >= 9999 ? '9,999%+' : `${fxSizing.marginLevelPct.toLocaleString()}%`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs font-black tabular-nums px-1">
+                    <span className="text-[#009939]">+{formatCurrency(estProfitTHB, 'THB', 0, 0)} (TP1)</span>
+                    <span className="text-[#E11D48]">-{formatCurrency(estLossTHB, 'THB', 0, 0)} (SL)</span>
+                  </div>
+                </div>
+              ) : (() => {
+                const budgetVal = Math.max(0, parseFloat(planBudgetTHB) || 0);
+                const thbPerUnit = asset.currency === 'USD' ? Math.max(1, fxRate) : 1;
+                const unitLabel =
+                  asset.category === 'CRYPTO'
+                    ? asset.symbol.replace(/USD$/i, '')
+                    : asset.category === 'GOLD'
+                    ? 'หน่วย'
+                    : 'หุ้น';
+                const entryRef = planEntryRef || liveMainPrice || 1;
+                const tp1Px = activePlan?.takeProfit1 ?? liveMainPrice * 1.08;
+                const tp2Px = activePlan?.takeProfit2 ?? liveMainPrice * 1.15;
+                const slPx = activePlan?.stopLoss ?? liveMainPrice * 0.94;
+                const eHiPx = activePlan?.entryHigh ?? liveMainPrice * 0.98;
+                const eLoPx = activePlan?.entryLow ?? liveMainPrice * 0.95;
+                const isEntryNow = activePlan?.action === 'ENTRY';
+
+                const tp2ProfitTHB =
+                  entryRef > 0 && tp2Px > entryRef
+                    ? ((tp2Px - entryRef) / entryRef) * budgetVal
+                    : estProfitTHB * 1.6;
+                const tp1Pct = entryRef > 0 ? ((tp1Px - entryRef) / entryRef) * 100 : 0;
+                const tp2Pct = entryRef > 0 ? ((tp2Px - entryRef) / entryRef) * 100 : 0;
+                const slPct = entryRef > 0 ? ((slPx - entryRef) / entryRef) * 100 : 0;
+                const rrRatio = activePlan?.riskReward ?? (estLossTHB > 0 ? estProfitTHB / estLossTHB : 0);
+
+                const divYieldPct =
+                  dividendReport?.divYieldPct ??
+                  (typeof asset.divYield === 'number' && asset.divYield > 0 ? asset.divYield : 0);
+                const taxMult = asset.currency === 'USD' ? 0.85 : 0.9;
+                const estDivAnnualTHB =
+                  divYieldPct > 0 ? budgetVal * (divYieldPct / 100) * taxMult : 0;
+
+                const firstPrice = isEntryNow ? liveMainPrice : Math.min(liveMainPrice, eHiPx);
+                const trancheWeights =
+                  stockTranches === 1 ? [1] : stockTranches === 2 ? [0.5, 0.5] : [0.4, 0.35, 0.25];
+                const tranchePrices =
+                  stockTranches === 1
+                    ? [firstPrice]
+                    : stockTranches === 2
+                    ? [firstPrice, Math.min(firstPrice, eLoPx)]
+                    : [
+                        firstPrice,
+                        Math.min(firstPrice, (eLoPx + eHiPx) / 2),
+                        Math.min(firstPrice, eLoPx),
+                      ];
+                const trancheLabels =
+                  stockTranches === 1
+                    ? [isEntryNow ? 'ไม้เดียว (ราคาปัจจุบัน)' : 'ไม้เดียว (รอเข้าโซนรับ AI)']
+                    : stockTranches === 2
+                    ? [
+                        isEntryNow ? 'ไม้ที่ 1 (ราคาปัจจุบัน)' : 'ไม้ที่ 1 (ขอบบนโซนรับ AI)',
+                        'ไม้ที่ 2 (ขอบล่างโซนรับ AI)',
+                      ]
+                    : [
+                        isEntryNow ? 'ไม้ที่ 1 (ราคาปัจจุบัน)' : 'ไม้ที่ 1 (ขอบบนโซนรับ AI)',
+                        'ไม้ที่ 2 (กลางโซนรับ AI)',
+                        'ไม้ที่ 3 (ขอบล่างโซนรับ AI)',
+                      ];
+
+                const baseAnnualGrowth =
+                  asset.category === 'TH_STOCK' || asset.category === 'TH_DR'
+                    ? 0.055
+                    : asset.category === 'GOLD'
+                    ? 0.065
+                    : 0.085;
+                const netDivRate = (divYieldPct / 100) * taxMult;
+                const totalAnnualRate = Math.min(0.15, baseAnnualGrowth + netDivRate);
+                const monthlyRate = totalAnnualRate / 12;
+                const totalMonths = stockDcaYears * 12;
+                const dcaPrincipal = budgetVal * totalMonths;
+                const dcaFutureVal =
+                  monthlyRate > 0
+                    ? budgetVal * ((Math.pow(1 + monthlyRate, totalMonths) - 1) / monthlyRate)
+                    : dcaPrincipal;
+                const dcaGain = Math.max(0, dcaFutureVal - dcaPrincipal);
+                const dcaPrincipalPct =
+                  dcaFutureVal > 0 ? Math.min(95, Math.max(15, (dcaPrincipal / dcaFutureVal) * 100)) : 100;
+
+                return (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4]">
+                      {(
+                        [
+                          { id: 'LUMP' as const, label: 'ลงทุนก้อนเดียว' },
+                          { id: 'DCA' as const, label: 'DCA รายเดือน' },
+                        ]
+                      ).map((m) => {
+                        const active = stockSimMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setStockSimMode(m.id)}
+                            className={`relative py-1.5 rounded-xl text-[11px] font-extrabold transition-colors cursor-pointer ${
+                              active ? 'text-white' : 'text-[#64748B] hover:text-[#111111]'
+                            }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="kairo-stock-sim-tab"
+                                transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                                className="absolute inset-0 rounded-xl kairo-spring-pill shadow-2xs"
+                              />
+                            )}
+                            <span className="relative z-10">{m.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {(stockSimMode === 'LUMP'
+                        ? [5000, 10000, 30000, 50000, 100000]
+                        : [3000, 5000, 10000, 20000, 30000]
+                      ).map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setPlanBudgetTHB(String(v))}
+                          className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
+                            Number(planBudgetTHB) === v
+                              ? 'bg-[#5DF591] text-[#111111]'
+                              : 'bg-[#FAFBFD] border border-[#EAEEF4] text-[#64748B] hover:text-[#111111]'
+                          }`}
+                        >
+                          ฿{(v / 1000).toFixed(0)}k
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="bg-[#FAFBFD] rounded-2xl border border-[#EAEEF4] px-3.5 py-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <span className="text-sm font-black text-[#111111]">฿</span>
+                        <input
+                          type="number"
+                          min="50"
+                          step="500"
+                          value={planBudgetTHB}
+                          onChange={(e) => setPlanBudgetTHB(e.target.value)}
+                          className="w-full bg-transparent text-sm font-black text-[#111111] tabular-nums focus:outline-none"
+                        />
+                      </div>
+                      <span className="text-[10.5px] font-bold text-[#64748B] shrink-0 tabular-nums">
+                        {stockSimMode === 'DCA'
+                          ? '/ เดือน'
+                          : asset.currency === 'USD'
+                          ? `≈ $${(budgetVal / thbPerUnit).toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                          : `${formatShares(estShares)} ${unitLabel}`}
+                      </span>
+                    </div>
+
+                    {stockSimMode === 'LUMP' ? (
+                      <>
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-extrabold text-[#111111]">
+                              แผนแบ่งไม้ทยอยซื้อ
+                            </span>
+                            <div className="inline-flex items-center gap-1">
+                              {([1, 2, 3] as const).map((cnt) => (
+                                <button
+                                  key={cnt}
+                                  type="button"
+                                  onClick={() => setStockTranches(cnt)}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold transition cursor-pointer ${
+                                    stockTranches === cnt
+                                      ? 'bg-[#111111] text-white'
+                                      : 'bg-white border border-[#EAEEF4] text-[#64748B]'
+                                  }`}
+                                >
+                                  {cnt} ไม้
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {trancheWeights.map((w, idx) => {
+                              const tBudget = budgetVal * w;
+                              const tPrice = tranchePrices[idx] || liveMainPrice || 1;
+                              const tShares = (tBudget / thbPerUnit) / Math.max(0.0001, tPrice);
+                              return (
+                                <div
+                                  key={idx}
+                                  className="flex items-center justify-between gap-2 rounded-xl bg-white border border-[#EAEEF4] px-2.5 py-1.5 text-[11px] tabular-nums"
+                                >
+                                  <span className="font-bold text-[#64748B] truncate">
+                                    {trancheLabels[idx]}
+                                  </span>
+                                  <span className="font-black text-[#111111] shrink-0">
+                                    ฿{Math.round(tBudget).toLocaleString()}{' '}
+                                    <span className="text-[#009939] font-extrabold">
+                                      ({formatShares(tShares)})
+                                    </span>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
+                          <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2">
+                            <div className="text-[9.5px] font-bold text-[#008531]">เป้าแรก TP1</div>
+                            <div className="text-xs font-black text-[#009939] mt-0.5">
+                              +{formatCurrency(estProfitTHB, 'THB', 0, 0)}
+                            </div>
+                            <div className="text-[9.5px] font-bold text-[#008531]">
+                              {tp1Pct >= 0 ? '+' : ''}
+                              {tp1Pct.toFixed(1)}%
+                            </div>
+                          </div>
+                          <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2">
+                            <div className="text-[9.5px] font-bold text-[#008531]">เป้าหลัก TP2</div>
+                            <div className="text-xs font-black text-[#009939] mt-0.5">
+                              +{formatCurrency(tp2ProfitTHB, 'THB', 0, 0)}
+                            </div>
+                            <div className="text-[9.5px] font-bold text-[#008531]">
+                              {tp2Pct >= 0 ? '+' : ''}
+                              {tp2Pct.toFixed(1)}%
+                            </div>
+                          </div>
+                          <div className="rounded-2xl bg-[#FFF0F2] border border-[#FECDD3] p-2">
+                            <div className="text-[9.5px] font-bold text-[#E11D48]">ตัดขาดทุน SL</div>
+                            <div className="text-xs font-black text-[#E11D48] mt-0.5">
+                              -{formatCurrency(estLossTHB, 'THB', 0, 0)}
+                            </div>
+                            <div className="text-[9.5px] font-bold text-[#E11D48]">
+                              {slPct.toFixed(1)}%
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10.5px] font-bold">
+                            <span className="text-[#64748B]">สัดส่วนผลตอบแทนต่อความเสี่ยง</span>
+                            <span className="font-black text-[#111111] tabular-nums">
+                              R:R 1 : {rrRatio.toFixed(1)}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full rounded-full overflow-hidden flex bg-[#F1F5F9]">
+                            <div className="bg-[#00C853] h-full" style={{ width: `${rewardBarPct}%` }} />
+                            <div className="bg-[#EB3B5A] h-full" style={{ width: `${100 - rewardBarPct}%` }} />
+                          </div>
+                        </div>
+
+                        {estDivAnnualTHB > 0 && (
+                          <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                            <span className="font-extrabold text-[#008531] truncate">ปันผลสุทธิจากงบนี้</span>
+                            <span className="font-black text-[#009939] tabular-nums shrink-0">
+                              ฿{Math.round(estDivAnnualTHB).toLocaleString()}/ปี
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#64748B]">ระยะเวลาสะสม</span>
+                          <div className="flex items-center gap-1">
+                            {[1, 3, 5, 10].map((yr) => (
+                              <button
+                                key={yr}
+                                type="button"
+                                onClick={() => setStockDcaYears(yr)}
+                                className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
+                                  stockDcaYears === yr
+                                    ? 'bg-[#111111] text-white'
+                                    : 'bg-[#FAFBFD] border border-[#EAEEF4] text-[#64748B]'
+                                }`}
+                              >
+                                {yr} ปี
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2.5">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-[11px] font-bold text-[#64748B]">
+                              พอร์ตคาดการณ์ ({stockDcaYears} ปี)
+                            </span>
+                            <span className="text-lg font-black text-[#009939] tabular-nums">
+                              ฿{Math.round(dcaFutureVal).toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="h-3 w-full rounded-full overflow-hidden flex bg-[#EAEFF5]">
+                            <div className="h-full bg-[#64748B]" style={{ width: `${dcaPrincipalPct}%` }} />
+                            <div className="h-full bg-[#00C853]" style={{ width: `${100 - dcaPrincipalPct}%` }} />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+                            <div>
+                              <div className="text-[#64748B] font-bold">เงินต้นสะสม</div>
+                              <div className="font-black text-[#111111] mt-0.5">
+                                ฿{Math.round(dcaPrincipal).toLocaleString()}
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-[#008531] font-bold">ผลตอบแทนทบต้น</div>
+                              <div className="font-black text-[#009939] mt-0.5">
+                                +฿{Math.round(dcaGain).toLocaleString()}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Footer Quick Cross-Jump Pill */}
+            <button
+              type="button"
+              onClick={() => setHeroRightTab((v) => (v === 'PLAN' ? 'SIZER' : 'PLAN'))}
+              className="w-full py-2.5 px-3.5 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#EAEEF4] flex items-center justify-between text-xs font-extrabold text-[#111111] transition cursor-pointer"
+            >
+              <span>
+                {heroRightTab === 'PLAN'
+                  ? `จำลองงบ ฿${Math.round(parseFloat(planBudgetTHB) || 30000).toLocaleString()} → ดูจุดแบ่งไม้ & กำไร`
+                  : 'กลับไปดูแผนเทรด & กรอบราคา AI'}
+              </span>
+              <span className="text-[#009939] font-black tabular-nums">
+                {heroRightTab === 'PLAN'
+                  ? isForex && fxSizing
+                    ? `${fxSizing.totalLots.toFixed(2)} Lot →`
+                    : `${formatShares(estShares)} หน่วย →`
+                  : 'ดูแผน AI →'}
+              </span>
+            </button>
+          </motion.section>
+        </div>
+      </div>
+
+      {/* ════════════════════════════════════════════════════════════════
+          2. FULL-WIDTH PORTFOLIO HOLDING & COST/MEMO STRIP
+          ════════════════════════════════════════════════════════════════ */}
+      {liveHolding && (
+        <motion.section
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2 }}
+          className="rounded-3xl bg-[#111111] text-white p-4 sm:p-5 shadow-[0_8px_28px_rgba(17,17,17,0.14)] space-y-3.5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-2xl bg-[#5DF591] text-[#111111] flex items-center justify-center shrink-0">
+                <Wallet className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-black text-white leading-tight">
+                  สินทรัพย์ในพอร์ตของคุณ
+                </div>
+                <div className="text-xs font-semibold text-[#94A3B8] mt-0.5 tabular-nums">
+                  ถืออยู่ {formatShares(liveHolding.shares)} {isForex ? 'หน่วย' : 'หุ้น'} • สัดส่วน{' '}
+                  {liveHolding.weightPct.toFixed(1)}% ของพอร์ต
+                </div>
               </div>
             </div>
 
-            {loadingDetail && !aiReport ? (
-              <div className="py-8 flex items-center justify-center gap-2 text-sm text-[#64748B]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#00B843]" />
-                <span>กำลังประมวลผลสัญญาณกราฟและข่าวจริง...</span>
+            <div className="text-left sm:text-right shrink-0">
+              <div className="text-xl sm:text-2xl font-black text-white tabular-nums tracking-tight kairo-private-amount">
+                {formatCurrency(liveHolding.marketValueNative, liveHolding.currency)}
               </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Visual Gauges Row: 4-Pillar Radar + RSI Semicircle Gauge */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 flex flex-col items-center justify-center">
-                    <FourPillarRadarSVG
-                      technical={aiReport?.factorScores?.technical ?? effectiveSig.score}
-                      momentum={aiReport?.factorScores?.momentum ?? effectiveSig.score}
-                      fundamental={aiReport?.factorScores?.fundamental ?? 60}
-                      sentiment={aiReport?.factorScores?.sentiment ?? 55}
-                    />
-                  </div>
-                  <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 flex flex-col items-center justify-center gap-2.5">
-                    <RsiGaugeSVG rsi={effectiveSig.rsi14} />
-                    <div className="flex items-center gap-4 text-xs font-bold text-[#64748B] tabular-nums">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#00C853]" />
-                        Oversold ≤30
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#EB3B5A]" />
-                        Overbought ≥70
-                      </span>
+              {liveHolding.currency === 'USD' && (
+                <div className="text-xs font-bold text-[#94A3B8] tabular-nums kairo-private-amount">
+                  ≈ {formatCurrency(liveHolding.marketValueTHB, 'THB', 0, 0)}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#5DF591] transition-all duration-300"
+              style={{ width: `${Math.min(100, Math.max(4, liveHolding.weightPct))}%` }}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 min-w-0">
+              <div className="text-[11px] font-bold text-[#94A3B8]">ต้นทุนเฉลี่ย</div>
+              <div className="text-sm font-black text-white mt-0.5 tabular-nums truncate">
+                {formatCurrency(liveHolding.avgCost, liveHolding.currency)}
+              </div>
+              <div className="text-[10px] font-semibold text-[#94A3B8] tabular-nums truncate mt-0.5 kairo-private-amount">
+                ทุนรวม {formatCurrency(liveHolding.totalCostTHB, 'THB', 0, 0)}
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 min-w-0">
+              <div className="text-[11px] font-bold text-[#94A3B8]">ราคาปัจจุบัน</div>
+              <div className="text-sm font-black text-white mt-0.5 tabular-nums truncate">
+                {formatAssetPrice(liveMainPrice, asset)}
+              </div>
+              <div className={`text-[10px] font-extrabold tabular-nums mt-0.5 ${up ? 'text-[#5DF591]' : 'text-[#FDA4AF]'}`}>
+                วันนี้ {formatPercent(liveMainChangePct)}
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 min-w-0">
+              <div className="text-[11px] font-bold text-[#94A3B8]">กำไร/ขาดทุนรวม</div>
+              <div
+                className={`text-sm font-black mt-0.5 tabular-nums truncate kairo-private-amount ${
+                  liveHolding.unrealizedPnlNative >= 0 ? 'text-[#5DF591]' : 'text-[#FDA4AF]'
+                }`}
+              >
+                {liveHolding.unrealizedPnlNative >= 0 ? '+' : ''}
+                {formatCurrency(liveHolding.unrealizedPnlTHB, 'THB', 0, 0)}
+              </div>
+              <div
+                className={`text-[11px] font-extrabold tabular-nums mt-0.5 ${
+                  liveHolding.unrealizedPnlPct >= 0 ? 'text-[#5DF591]' : 'text-[#FDA4AF]'
+                }`}
+              >
+                {formatPercent(liveHolding.unrealizedPnlPct)}
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3 min-w-0">
+              <div className="text-[11px] font-bold text-[#94A3B8]">
+                {liveHolding.estAnnualDivTHB > 0 ? 'กำไรวันนี้ / ปันผลปี' : 'กำไร/ขาดทุนวันนี้'}
+              </div>
+              <div
+                className={`text-sm font-black mt-0.5 tabular-nums truncate kairo-private-amount ${
+                  liveHolding.todayPnlTHB >= 0 ? 'text-[#5DF591]' : 'text-[#FDA4AF]'
+                }`}
+              >
+                {liveHolding.todayPnlTHB >= 0 ? '+' : ''}
+                {formatCurrency(liveHolding.todayPnlTHB, 'THB', 0, 0)}
+              </div>
+              <div className="text-[10px] font-semibold text-[#94A3B8] tabular-nums truncate mt-0.5 kairo-private-amount">
+                {liveHolding.estAnnualDivTHB > 0
+                  ? `ปันผล ~${formatCurrency(liveHolding.estAnnualDivTHB, 'THB', 0, 0)}/ปี`
+                  : `ซื้อ ${liveHolding.buyCount} ครั้ง`}
+              </div>
+            </div>
+          </div>
+        </motion.section>
+      )}
+
+      {(showCostForm || myCostVal !== null || Boolean(savedMemo)) && (
+        <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 shadow-[0_2px_16px_rgba(17,17,17,0.025)] grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold text-[#111111] flex items-center gap-1.5">
+                <BookmarkCheck className="w-4 h-4 text-[#00B843]" />
+                <span>ต้นทุนเฉลี่ยส่วนตัว</span>
+              </span>
+              {myPnlPct !== null && (
+                <span
+                  className={`text-xs font-black px-2 py-0.5 rounded-full tabular-nums ${
+                    myPnlPct >= 0 ? 'bg-[#E8FBF0] text-[#009939]' : 'bg-[#FFF0F2] text-[#E11D48]'
+                  }`}
+                >
+                  {formatPercent(myPnlPct)}
+                </span>
+              )}
+            </div>
+            <form onSubmit={handleCostSave} className="flex gap-1.5">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={costInput}
+                onChange={(e) => setCostInput(e.target.value)}
+                placeholder={`ราคาต้นทุนของฉัน (เช่น ${liveMainPrice})`}
+                className="flex-1 min-w-0 px-3.5 py-2 rounded-2xl bg-[#FAFBFD] border border-[#E2E7EE] focus:border-[#111111] text-sm font-bold text-[#111111] tabular-nums"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-2xl bg-[#5DF591] hover:bg-[#4BE880] text-xs font-extrabold text-[#111111] cursor-pointer"
+              >
+                บันทึก
+              </button>
+              {myCostVal !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveCostNote(null);
+                    setCostInput('');
+                  }}
+                  className="px-3 py-2 rounded-2xl bg-[#F4F6FA] text-xs font-bold text-[#64748B] cursor-pointer"
+                >
+                  ลบ
+                </button>
+              )}
+            </form>
+          </div>
+
+          {onSaveAssetMemo && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSaveAssetMemo(memoInput.trim() || null);
+              }}
+              className="space-y-2"
+            >
+              <label className="text-xs font-extrabold text-[#111111] flex items-center gap-1.5">
+                <StickyNote className="w-4 h-4 text-[#F59E0B]" />
+                <span>โน้ตเตือนความจำ (เฉพาะเครื่องคุณ)</span>
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={memoInput}
+                  onChange={(e) => setMemoInput(e.target.value)}
+                  placeholder="เช่น รอเก็บเพิ่มถ้าย่อลงแนวรับ..."
+                  className="flex-1 min-w-0 px-3.5 py-2 rounded-2xl bg-[#FAFBFD] border border-[#E2E7EE] focus:border-[#111111] text-xs font-semibold text-[#111111]"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-2 rounded-2xl bg-[#111111] hover:bg-[#262626] text-xs font-extrabold text-white cursor-pointer shrink-0"
+                >
+                  จดโน้ต
+                </button>
+                {savedMemo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSaveAssetMemo(null);
+                      setMemoInput('');
+                    }}
+                    className="px-2.5 py-2 rounded-2xl bg-[#F4F6FA] text-xs font-bold text-[#64748B] cursor-pointer shrink-0"
+                  >
+                    ลบ
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+        </section>
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════
+          3. INTERACTIVE VISUAL BENTO WORKSPACE SWITCHER
+          ════════════════════════════════════════════════════════════════ */}
+      <div className="rounded-3xl bg-white border border-[#EAEEF4] p-2 shadow-[0_2px_14px_rgba(17,17,17,0.02)] flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-1 flex-wrap">
+          {(
+            [
+              {
+                id: 'SIGNALS' as const,
+                label: 'ภาพรวมกราฟิก & สัญญาณ',
+                icon: Activity,
+                badge: `${activePlan?.convictionScore ?? effectiveSig.score}`,
+              },
+              {
+                id: 'FUNDAMENTALS' as const,
+                label: isForex ? 'โปรไฟล์คู่เงิน & ตลาดโลก' : 'ธุรกิจ ปันผล & สถาบัน 13F',
+                icon: Building2,
+                badge: !isForex && dividendReport?.paysDividend && dividendReport.divYieldPct ? `${dividendReport.divYieldPct}%` : null,
+              },
+              {
+                id: 'NEWS' as const,
+                label: 'ข่าวล่าสุด & เซนติเมนต์',
+                icon: Newspaper,
+                badge: news.length > 0 ? String(news.length) : null,
+              },
+            ]
+          ).map((tab) => {
+            const active = detailBentoTab === tab.id;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setDetailBentoTab(tab.id)}
+                className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-extrabold transition-colors cursor-pointer ${
+                  active ? 'text-white' : 'text-[#64748B] hover:text-[#111111]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="kairo-detail-bento-tab"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="kairo-spring-pill absolute inset-0 rounded-2xl shadow-2xs"
+                  />
+                )}
+                <Icon className={`w-3.5 h-3.5 relative z-10 ${active ? 'text-[#5DF591]' : ''}`} />
+                <span className="relative z-10">{tab.label}</span>
+                {tab.badge && (
+                  <span
+                    className={`relative z-10 text-[10px] font-black px-1.5 py-0.5 rounded-full tabular-nums ${
+                      active ? 'bg-white/15 text-[#5DF591]' : 'bg-[#F4F6FA] text-[#475569]'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Live Telemetry Quick Jump Pills */}
+        <div className="hidden sm:flex items-center gap-1.5 pr-1">
+          <button
+            type="button"
+            onClick={() => setDetailBentoTab('SIGNALS')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAFBFD] hover:bg-[#F4F6FA] border border-[#EAEEF4] text-[11px] font-extrabold text-[#111111] tabular-nums transition cursor-pointer"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                effectiveSig.rsi14 <= 35 ? 'bg-[#00C853]' : effectiveSig.rsi14 >= 70 ? 'bg-[#EB3B5A]' : 'bg-[#F59E0B]'
+              }`}
+            />
+            <span>RSI {effectiveSig.rsi14}</span>
+          </button>
+          {newsSentimentStats.total > 0 && (
+            <button
+              type="button"
+              onClick={() => setDetailBentoTab('NEWS')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EEFCF3] hover:bg-[#E1F9EA] border border-[#BBF7D0] text-[11px] font-extrabold text-[#008531] tabular-nums transition cursor-pointer"
+            >
+              <span>ข่าวเชิงบวก {newsSentimentStats.posPct}%</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ════════════════════════════════════════════════════════════════
+          4. BENTO TAB WORKSPACES
+          ════════════════════════════════════════════════════════════════ */}
+      <AnimatePresence mode="wait">
+        {detailBentoTab === 'SIGNALS' && (
+          <motion.div
+            key="bento-signals"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+          >
+            {/* LEFT 7 COLS: INTERACTIVE 4-PILLAR RADAR + RSI GAUGE + TECHNICAL MATRIX + RANGE SCALES */}
+            <div className="lg:col-span-7 space-y-5 min-w-0">
+              <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 sm:p-6 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-5">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-2xl bg-[#111111] text-[#5DF591] flex items-center justify-center shrink-0">
+                      <Sparkles className="w-4 h-4" />
                     </div>
+                    <div>
+                      <h2 className="text-base font-black text-[#111111] leading-tight">
+                        เรดาร์พลัง 4 มิติ & มิเตอร์สัญญาณเทคนิค
+                      </h2>
+                      <p className="text-[11px] font-semibold text-[#64748B]">
+                        คลิกที่มุมเรดาร์หรือแถบด้านข้างเพื่อดูรายละเอียดจากข้อมูลตลาดจริง
+                      </p>
+                    </div>
+                  </div>
+                  {activePlan && (
+                    <MiniScoreRing score={activePlan.convictionScore} size={38} strokeWidth={3.4} />
+                  )}
+                </div>
+
+                {loadingDetail && !aiReport ? (
+                  <div className="py-8 flex items-center justify-center gap-2 text-sm text-[#64748B]">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#00B843]" />
+                    <span>กำลังประมวลผลสัญญาณกราฟและข่าวจริง...</span>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {/* Interactive 4-Pillar Radar + Clickable Factor Breakdown Inspector */}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-center rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4">
+                      <div className="md:col-span-5 flex flex-col items-center justify-center">
+                        <FourPillarRadarSVG
+                          technical={aiReport?.factorScores?.technical ?? effectiveSig.score}
+                          momentum={aiReport?.factorScores?.momentum ?? effectiveSig.score}
+                          fundamental={aiReport?.factorScores?.fundamental ?? 60}
+                          sentiment={aiReport?.factorScores?.sentiment ?? 55}
+                          selectedFactor={selectedFactorKey}
+                          onSelectFactor={setSelectedFactorKey}
+                        />
+                      </div>
+
+                      <div className="md:col-span-7 space-y-2">
+                        {factorInsights.map((fi) => {
+                          const isSel = selectedFactorKey === fi.key;
+                          const barColor =
+                            fi.score >= 65 ? '#00C853' : fi.score >= 48 ? '#F59E0B' : '#EB3B5A';
+                          return (
+                            <button
+                              key={fi.key}
+                              type="button"
+                              onClick={() => setSelectedFactorKey(fi.key)}
+                              className={`w-full text-left rounded-2xl p-2.5 border transition cursor-pointer ${
+                                isSel
+                                  ? 'bg-white border-[#111111] shadow-xs'
+                                  : 'bg-white/60 border-[#EAEEF4] hover:border-[#CBD5E1]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-extrabold text-[#111111]">
+                                  {fi.label}
+                                </span>
+                                <span
+                                  className="text-xs font-black tabular-nums"
+                                  style={{ color: barColor }}
+                                >
+                                  {fi.score}/100
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full rounded-full bg-[#EAEEF4] overflow-hidden mt-1.5">
+                                <div
+                                  className="h-full rounded-full transition-all duration-300"
+                                  style={{
+                                    width: `${Math.max(8, Math.min(100, fi.score))}%`,
+                                    backgroundColor: barColor,
+                                  }}
+                                />
+                              </div>
+                              {isSel && (
+                                <p className="text-[11px] font-semibold text-[#475569] mt-1.5 leading-snug">
+                                  {fi.detail}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* RSI Semicircle Gauge + Live Price Range Scales Side-by-Side */}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-stretch">
+                      <div className="md:col-span-5 rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 flex flex-col items-center justify-center gap-2.5">
+                        <RsiGaugeSVG rsi={effectiveSig.rsi14} />
+                        <div className="flex items-center gap-3 text-[11px] font-bold text-[#64748B] tabular-nums flex-wrap justify-center">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#00C853]" />
+                            Oversold ≤30
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#EB3B5A]" />
+                            Overbought ≥70
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="md:col-span-7 flex flex-col gap-3 justify-center">
+                        {mDayLow !== null && mDayHigh !== null && mDayHigh > mDayLow && (
+                          <PriceRangeScaleSVG
+                            label="กรอบราคาวันนี้"
+                            low={mDayLow}
+                            high={mDayHigh}
+                            current={liveMainPrice}
+                            asset={asset}
+                          />
+                        )}
+                        {m52High > m52Low && (
+                          <PriceRangeScaleSVG
+                            label="กรอบราคา 52 สัปดาห์"
+                            low={m52Low}
+                            high={m52High}
+                            current={liveMainPrice}
+                            asset={asset}
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Full-Width Technical Indicator Matrix (Zero Cramping!) */}
+                    <TechnicalMatrixSVG asset={asset} price={liveMainPrice} sig={effectiveSig} />
+
+                    {asset.targetPrice1Y && asset.targetPrice1Y > 0 && !isForex && (
+                      <AnalystTargetSVG
+                        current={liveMainPrice}
+                        target={asset.targetPrice1Y}
+                        asset={asset}
+                      />
+                    )}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* RIGHT 5 COLS: KPI VISUAL GRID + PATTERNS + RISKS + AI NARRATIVE */}
+            <div className="lg:col-span-5 space-y-5 min-w-0">
+              <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-2xl bg-[#EFF6FF] text-[#0284C7] flex items-center justify-center shrink-0">
+                      <BarChart3 className="w-4 h-4" />
+                    </div>
+                    <h3 className="text-sm font-black text-[#111111]">
+                      {isForex ? 'ตัวเลขสำคัญตลาดฟอเร็กซ์' : 'ตัวเลขมูลค่า & งบจริง'}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {nextEarningsDate && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#F4F6FA] border border-[#E5EAF0] text-[#111111]">
+                        <Calendar className="w-3 h-3 text-[#0284C7]" />
+                        <span>งบ {nextEarningsDate}</span>
+                      </span>
+                    )}
+                    {exDivDate && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#EEFCF3] border border-[#BBF7D0] text-[#008531]">
+                        <Coins className="w-3 h-3" />
+                        <span>XD {exDivDate}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                {/* Candlestick & Signal Pattern Chips */}
+                {/* Signal Pattern Chips */}
                 {aiReport?.chartPatterns && aiReport.chartPatterns.length > 0 && (
-                  <div className="flex items-center flex-wrap gap-2">
+                  <div className="flex items-center flex-wrap gap-1.5">
                     {aiReport.chartPatterns.map((pat, idx) => (
                       <span
                         key={idx}
-                        className="inline-flex items-center gap-1.5 text-xs font-extrabold px-3 py-1.5 rounded-full bg-[#111111] text-[#5DF591]"
+                        className="inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-[#111111] text-[#5DF591]"
                       >
-                        <Activity className="w-3.5 h-3.5" />
+                        <Activity className="w-3 h-3" />
                         <span>{pat}</span>
                       </span>
                     ))}
                   </div>
                 )}
 
-                {/* Visual Technical Indicator Matrix (Synced to Real-Candle Indicators!) */}
-                <TechnicalMatrixSVG asset={asset} price={liveMainPrice} sig={effectiveSig} />
+                {/* Complete Real KPI Visual Grid */}
+                {isForex ? (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <MetricVisualTile
+                      label="ราคาเปิด (Open)"
+                      value={mOpen !== null ? formatAssetPrice(mOpen, asset) : '—'}
+                    />
+                    <MetricVisualTile
+                      label="ปิดก่อนหน้า"
+                      value={mPrevClose !== null ? formatAssetPrice(mPrevClose, asset) : '—'}
+                    />
+                    <MetricVisualTile
+                      label={
+                        <span className="inline-flex items-center gap-1">
+                          <span>ความผันผวน ATR 14D</span>
+                          <GlossaryHint term="ATR" />
+                        </span>
+                      }
+                      value={`~${fxAtrPips.toLocaleString()} pips`}
+                      accent="green"
+                    />
+                    <MetricVisualTile
+                      label={
+                        <span className="inline-flex items-center gap-1">
+                          <span>1 Pip Size</span>
+                          <GlossaryHint term="PIP" />
+                        </span>
+                      }
+                      value={String(fxPipSize)}
+                    />
+                    <MetricVisualTile
+                      label={
+                        <span className="inline-flex items-center gap-1">
+                          <span>RSI (14)</span>
+                          <GlossaryHint term="RSI" />
+                        </span>
+                      }
+                      value={String(sig.rsi14)}
+                      accent={sig.rsi14 <= 35 ? 'green' : sig.rsi14 >= 70 ? 'red' : 'neutral'}
+                      barPct={sig.rsi14}
+                    />
+                    <MetricVisualTile
+                      label="กลุ่มคู่เงิน"
+                      value={asset.sector || 'Forex'}
+                      accent="green"
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <MetricVisualTile
+                      label="Market Cap"
+                      value={formatLargeNumber(mCap)}
+                      sub={asset.floatPct !== null ? `Float ${asset.floatPct}%` : undefined}
+                    />
+                    <MetricVisualTile
+                      label={
+                        <span className="inline-flex items-center gap-1">
+                          <span>P/E Ratio</span>
+                          <GlossaryHint term="PE" />
+                        </span>
+                      }
+                      value={mPe !== null ? `${mPe}x` : '—'}
+                      accent={
+                        mPe === null ? 'neutral' : mPe <= 22 ? 'green' : mPe >= 45 ? 'amber' : 'neutral'
+                      }
+                      sub={mPb !== null ? `P/B ${mPb}x` : undefined}
+                    />
+                    <MetricVisualTile
+                      label="EPS (TTM)"
+                      value={mEps !== null ? formatCurrency(mEps, asset.currency) : '—'}
+                      sub={
+                        mEpsFwd !== null
+                          ? `Fwd ${formatCurrency(mEpsFwd, asset.currency)}`
+                          : undefined
+                      }
+                    />
+                    <MetricVisualTile
+                      label={
+                        <span className="inline-flex items-center gap-1">
+                          <span>ROE (ผลตอบแทนทุน)</span>
+                          <GlossaryHint term="ROE" />
+                        </span>
+                      }
+                      value={asset.roe !== null ? `${asset.roe}%` : '—'}
+                      accent={
+                        asset.roe === null
+                          ? 'neutral'
+                          : asset.roe >= 15
+                          ? 'green'
+                          : asset.roe < 0
+                          ? 'red'
+                          : 'amber'
+                      }
+                      barPct={asset.roe !== null ? Math.min(100, Math.max(0, asset.roe * 2)) : null}
+                    />
+                    <MetricVisualTile
+                      label="รายได้โต YoY"
+                      value={
+                        asset.revenueGrowthYoY !== null
+                          ? `${asset.revenueGrowthYoY > 0 ? '+' : ''}${asset.revenueGrowthYoY}%`
+                          : '—'
+                      }
+                      accent={
+                        asset.revenueGrowthYoY === null
+                          ? 'neutral'
+                          : asset.revenueGrowthYoY >= 10
+                          ? 'green'
+                          : asset.revenueGrowthYoY < 0
+                          ? 'red'
+                          : 'amber'
+                      }
+                      barPct={
+                        asset.revenueGrowthYoY !== null
+                          ? Math.min(100, Math.max(8, Math.abs(asset.revenueGrowthYoY) * 2))
+                          : null
+                      }
+                    />
+                    <MetricVisualTile
+                      label="อัตรากำไรสุทธิ"
+                      value={asset.netMargin !== null ? `${asset.netMargin}%` : '—'}
+                      accent={
+                        asset.netMargin === null
+                          ? 'neutral'
+                          : asset.netMargin >= 15
+                          ? 'green'
+                          : asset.netMargin < 0
+                          ? 'red'
+                          : 'amber'
+                      }
+                      barPct={
+                        asset.netMargin !== null ? Math.min(100, Math.max(0, asset.netMargin * 2)) : null
+                      }
+                    />
+                    <MetricVisualTile
+                      label="หนี้สิน / ทุน (D/E)"
+                      value={asset.debtToEquity !== null ? `${asset.debtToEquity}x` : '—'}
+                      accent={
+                        asset.debtToEquity === null
+                          ? 'neutral'
+                          : asset.debtToEquity <= 1.2
+                          ? 'green'
+                          : asset.debtToEquity >= 2.5
+                          ? 'red'
+                          : 'amber'
+                      }
+                    />
+                    <MetricVisualTile
+                      label="ปันผล (Yield)"
+                      value={asset.divYield !== null ? `${asset.divYield}%` : '—'}
+                      accent={asset.divYield && asset.divYield >= 3 ? 'green' : 'neutral'}
+                      sub={mBeta !== null ? `Beta ${mBeta.toFixed(2)}` : undefined}
+                    />
+                  </div>
+                )}
 
-                {/* Redesigned Visual Risk Cards (Clean, Readable, Icon-Led — NOT tiny bullets) */}
+                {/* Visual Risk Cards */}
                 {aiReport?.riskFactors && aiReport.riskFactors.length > 0 && (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2">
                     <div className="flex items-center gap-2 text-xs font-extrabold text-[#BE123C]">
                       <AlertTriangle className="w-4 h-4" />
                       <span>จุดเฝ้าระวังสำคัญ ({aiReport.riskFactors.length})</span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-2">
                       {aiReport.riskFactors.map((rf, idx) => (
                         <div
                           key={idx}
-                          className="rounded-2xl bg-[#FFF6F7] border border-[#FECDD3] px-4 py-3 flex items-start gap-3"
+                          className="rounded-2xl bg-[#FFF6F7] border border-[#FECDD3] px-3.5 py-2.5 flex items-start gap-2.5"
                         >
                           <span className="w-6 h-6 rounded-xl bg-[#FFE4E8] text-[#E11D48] flex items-center justify-center shrink-0 mt-0.5">
                             <ShieldAlert className="w-3.5 h-3.5" />
                           </span>
-                          <p className="text-[13px] font-semibold text-[#334155] leading-relaxed">
+                          <p className="text-xs font-semibold text-[#334155] leading-relaxed">
                             {rf}
                           </p>
                         </div>
@@ -1456,7 +2823,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                     >
                       <span className="inline-flex items-center gap-2">
                         <FileText className="w-4 h-4 text-[#00B843]" />
-                        <span>อ่านบทสรุป AI & แท่งเทียนฉบับเต็ม</span>
+                        <span>อ่านบทสรุป AI & วิเคราะห์แนวโน้มฉบับเต็ม</span>
                       </span>
                       <ChevronDown
                         className={`w-4 h-4 transition-transform duration-200 ${
@@ -1487,251 +2854,31 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                     </AnimatePresence>
                   </div>
                 )}
-              </div>
-            )}
-          </section>
-
-          {/* 3. ALWAYS-VISIBLE MARKET DATA, VALUATION & FINANCIAL HEALTH SCORECARD */}
-          <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 sm:p-6 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-4">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-2xl bg-[#EFF6FF] text-[#0284C7] flex items-center justify-center shrink-0">
-                  <BarChart3 className="w-4 h-4" />
-                </div>
-                <h2 className="text-base font-black text-[#111111]">
-                  {isForex ? 'ข้อมูลตลาดฟอเร็กซ์ & กรอบราคาจริง' : 'ข้อมูลตลาด งบการเงิน & มูลค่าจริง'}
-                </h2>
-              </div>
-
-              {/* Event Calendar Badges (Earnings / XD) */}
-              <div className="flex items-center gap-2 flex-wrap">
-                {nextEarningsDate && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold px-3 py-1 rounded-full bg-[#F4F6FA] border border-[#E5EAF0] text-[#111111]">
-                    <Calendar className="w-3.5 h-3.5 text-[#0284C7]" />
-                    <span>งบ {nextEarningsDate}</span>
-                  </span>
-                )}
-                {exDivDate && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold px-3 py-1 rounded-full bg-[#EEFCF3] border border-[#BBF7D0] text-[#008531]">
-                    <Coins className="w-3.5 h-3.5" />
-                    <span>
-                      XD {exDivDate}
-                      {asset.divYield ? ` (${asset.divYield}%)` : ''}
-                    </span>
-                  </span>
-                )}
-              </div>
+              </section>
             </div>
+          </motion.div>
+        )}
 
-            {/* Visual Price Scales & Wall Street Target Gauge */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {mDayLow !== null && mDayHigh !== null && mDayHigh > mDayLow && (
-                <PriceRangeScaleSVG
-                  label="กรอบราคาวันนี้"
-                  low={mDayLow}
-                  high={mDayHigh}
-                  current={liveMainPrice}
-                  asset={asset}
-                />
-              )}
-              {m52High > m52Low && (
-                <PriceRangeScaleSVG
-                  label="กรอบราคา 52 สัปดาห์"
-                  low={m52Low}
-                  high={m52High}
-                  current={liveMainPrice}
-                  asset={asset}
-                />
-              )}
-              {asset.targetPrice1Y && asset.targetPrice1Y > 0 && !isForex && (
-                <div className={mDayLow !== null && mDayHigh !== null ? 'md:col-span-2' : ''}>
-                  <AnalystTargetSVG
-                    current={liveMainPrice}
-                    target={asset.targetPrice1Y}
-                    asset={asset}
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Complete Real KPI Visual Grid */}
-            {isForex ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                <MetricVisualTile
-                  label="ราคาเปิด (Open)"
-                  value={mOpen !== null ? formatAssetPrice(mOpen, asset) : '—'}
-                />
-                <MetricVisualTile
-                  label="ปิดก่อนหน้า"
-                  value={mPrevClose !== null ? formatAssetPrice(mPrevClose, asset) : '—'}
-                />
-                <MetricVisualTile
-                  label="ความผันผวน ATR 14D"
-                  value={`~${fxAtrPips.toLocaleString()} pips`}
-                  accent="green"
-                />
-                <MetricVisualTile label="1 Pip Size" value={String(fxPipSize)} />
-                <MetricVisualTile
-                  label="RSI (14)"
-                  value={String(sig.rsi14)}
-                  accent={sig.rsi14 <= 35 ? 'green' : sig.rsi14 >= 70 ? 'red' : 'neutral'}
-                  barPct={sig.rsi14}
-                />
-                <MetricVisualTile
-                  label="กลุ่มคู่เงิน"
-                  value={asset.sector || 'Forex'}
-                  accent="green"
-                />
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                <MetricVisualTile
-                  label="Market Cap"
-                  value={formatLargeNumber(mCap)}
-                  sub={asset.floatPct !== null ? `Float ${asset.floatPct}%` : undefined}
-                />
-                <MetricVisualTile
-                  label="P/E Ratio"
-                  value={mPe !== null ? `${mPe}x` : '—'}
-                  accent={
-                    mPe === null ? 'neutral' : mPe <= 22 ? 'green' : mPe >= 45 ? 'amber' : 'neutral'
-                  }
-                  sub={mPb !== null ? `P/B ${mPb}x` : undefined}
-                />
-                <MetricVisualTile
-                  label="EPS (TTM)"
-                  value={mEps !== null ? formatCurrency(mEps, asset.currency) : '—'}
-                  sub={
-                    mEpsFwd !== null
-                      ? `Fwd ${formatCurrency(mEpsFwd, asset.currency)}`
-                      : undefined
-                  }
-                />
-                <MetricVisualTile
-                  label="ROE (ผลตอบแทนทุน)"
-                  value={asset.roe !== null ? `${asset.roe}%` : '—'}
-                  accent={
-                    asset.roe === null
-                      ? 'neutral'
-                      : asset.roe >= 15
-                      ? 'green'
-                      : asset.roe < 0
-                      ? 'red'
-                      : 'amber'
-                  }
-                  barPct={asset.roe !== null ? Math.min(100, Math.max(0, asset.roe * 2)) : null}
-                />
-                <MetricVisualTile
-                  label="รายได้โต YoY"
-                  value={
-                    asset.revenueGrowthYoY !== null
-                      ? `${asset.revenueGrowthYoY > 0 ? '+' : ''}${asset.revenueGrowthYoY}%`
-                      : '—'
-                  }
-                  accent={
-                    asset.revenueGrowthYoY === null
-                      ? 'neutral'
-                      : asset.revenueGrowthYoY >= 10
-                      ? 'green'
-                      : asset.revenueGrowthYoY < 0
-                      ? 'red'
-                      : 'amber'
-                  }
-                  barPct={
-                    asset.revenueGrowthYoY !== null
-                      ? Math.min(100, Math.max(8, Math.abs(asset.revenueGrowthYoY) * 2))
-                      : null
-                  }
-                />
-                <MetricVisualTile
-                  label="อัตรากำไรสุทธิ"
-                  value={asset.netMargin !== null ? `${asset.netMargin}%` : '—'}
-                  accent={
-                    asset.netMargin === null
-                      ? 'neutral'
-                      : asset.netMargin >= 15
-                      ? 'green'
-                      : asset.netMargin < 0
-                      ? 'red'
-                      : 'amber'
-                  }
-                  barPct={
-                    asset.netMargin !== null ? Math.min(100, Math.max(0, asset.netMargin * 2)) : null
-                  }
-                />
-                <MetricVisualTile
-                  label="หนี้สิน / ทุน (D/E)"
-                  value={asset.debtToEquity !== null ? `${asset.debtToEquity}x` : '—'}
-                  accent={
-                    asset.debtToEquity === null
-                      ? 'neutral'
-                      : asset.debtToEquity <= 1.2
-                      ? 'green'
-                      : asset.debtToEquity >= 2.5
-                      ? 'red'
-                      : 'amber'
-                  }
-                />
-                <MetricVisualTile
-                  label="วอลุ่ม / Beta"
-                  value={formatLargeNumber(mVol ?? mAvgVol)}
-                  sub={
-                    mBeta !== null
-                      ? `Beta ${mBeta.toFixed(2)} • เฉลี่ย ${formatLargeNumber(mAvgVol)}`
-                      : mAvgVol
-                      ? `เฉลี่ย 30D ${formatLargeNumber(mAvgVol)}`
-                      : undefined
-                  }
-                />
-                <MetricVisualTile
-                  label="ราคาเปิด"
-                  value={mOpen !== null ? formatCurrency(mOpen, asset.currency) : '—'}
-                />
-                <MetricVisualTile
-                  label="ปิดก่อนหน้า"
-                  value={mPrevClose !== null ? formatCurrency(mPrevClose, asset.currency) : '—'}
-                />
-                <MetricVisualTile
-                  label="ปันผล (Yield)"
-                  value={asset.divYield !== null ? `${asset.divYield}%` : '—'}
-                  accent={asset.divYield && asset.divYield >= 3 ? 'green' : 'neutral'}
-                />
-                <MetricVisualTile
-                  label="เรตติ้งเทคนิค"
-                  value={
-                    asset.tvRecommend !== null
-                      ? asset.tvRecommend >= 0.3
-                        ? 'ซื้อเด่น'
-                        : asset.tvRecommend >= 0.05
-                        ? 'เชิงบวก'
-                        : asset.tvRecommend <= -0.3
-                        ? 'ขายเด่น'
-                        : 'กลาง'
-                      : '—'
-                  }
-                  accent={
-                    asset.tvRecommend === null
-                      ? 'neutral'
-                      : asset.tvRecommend >= 0.05
-                      ? 'green'
-                      : asset.tvRecommend <= -0.15
-                      ? 'red'
-                      : 'amber'
-                  }
-                />
-              </div>
-            )}
-
-            {/* Real Quarterly EPS Actual vs Consensus SVG Chart */}
-            {!isForex &&
-              marketSnapshot?.quarterlyEps &&
-              marketSnapshot.quarterlyEps.length > 0 && (
-                <QuarterlyEpsChartSVG
-                  rows={marketSnapshot.quarterlyEps}
-                  currency={asset.currency}
-                />
-              )}
-          </section>
+        {detailBentoTab === 'FUNDAMENTALS' && (
+          <motion.div
+            key="bento-fundamentals"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+          >
+            <div className="lg:col-span-6 space-y-5 min-w-0">
+              {!isForex &&
+                marketSnapshot?.quarterlyEps &&
+                marketSnapshot.quarterlyEps.length > 0 && (
+                  <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)]">
+                    <QuarterlyEpsChartSVG
+                      rows={marketSnapshot.quarterlyEps}
+                      currency={asset.currency}
+                    />
+                  </section>
+                )}
 
           {/* 4. ALWAYS-VISIBLE VISUAL COMPANY / CENTRAL BANK PROFILE BENTO */}
           <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 sm:p-6 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-4">
@@ -1855,8 +3002,9 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
             )}
           </section>
 
-          {/* 5. VISUAL DIVIDENDS & INSTITUTIONAL/GURU OWNERSHIP ROW */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            </div>
+
+            <div className="lg:col-span-6 space-y-5 min-w-0">
             {/* 5A. Institutional & Guru Ownership Card */}
             <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-4">
               <div className="flex items-center gap-2.5">
@@ -2454,1067 +3602,205 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                 })()}
               </section>
             )}
-          </div>
-        </div>
+            </div>
+          </motion.div>
+        )}
 
-        {/* ════════════════════════════════════════════════════════════════
-            RIGHT COLUMN (4 COLS): AI PLAN + SIZER + COST + LIVE NEWS (NATURAL SCROLL)
-            ════════════════════════════════════════════════════════════════ */}
-        <div className="lg:col-span-4 space-y-4 sm:space-y-5 min-w-0">
-          {/* A. CLEAN UNIFIED AI TRADE PLAN CARD (Single Source of Truth with Chart & Deep Analysis) */}
-          <motion.section
-            initial={{ opacity: 0, y: 12 }}
+        {detailBentoTab === 'NEWS' && (
+          <motion.div
+            key="bento-news"
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, delay: 0.03 }}
-            className="rounded-3xl bg-white border border-[#EAEEF4] p-4 sm:p-5 shadow-[0_2px_18px_rgba(17,17,17,0.03)] space-y-4"
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="space-y-5"
           >
-            {/* Clean Header: Title + Quick Alert + Refresh + Copy (No duplicate horizon switcher!) */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-[#111111] text-[#5DF591] flex items-center justify-center shrink-0">
-                  <Sparkles className="w-4 h-4" />
+            {/* Visual Real-Time News & Sentiment Cockpit */}
+            <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 sm:p-6 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-2xl bg-[#E8FBF0] flex items-center justify-center text-[#009939] shrink-0">
+                    <Newspaper className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-black text-[#111111]">
+                      ข่าวล่าสุด & กระแสตลาด (อัปเดตสด)
+                    </h2>
+                    <p className="text-[11px] font-semibold text-[#64748B]">
+                      {newsSentimentStats.total > 0
+                        ? `วิเคราะห์พาดหัวจริง ${newsSentimentStats.total} ข่าวล่าสุด • คลิกแถบสีเพื่อกรองข่าว`
+                        : 'กำลังดึงข่าวล่าสุดของสินทรัพย์นี้'}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <h2 className="text-base font-black text-[#111111] leading-tight truncate">
-                    แผนเทรด AI
-                  </h2>
-                  {lockedPlanBundle?.record && (
-                    <div className="text-[10px] font-semibold text-[#94A3B8] truncate">
-                      ออกแผน {lockedPlanBundle.record.createdDateThai}
-                    </div>
-                  )}
-                </div>
-              </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                {activePlan && onQuickSetPlanAlerts && (
-                  <motion.button
+                {hasEnglishNews && (
+                  <button
                     type="button"
-                    whileTap={{ scale: 0.94 }}
-                    onClick={() => {
-                      onQuickSetPlanAlerts(activePlan.takeProfit1, activePlan.stopLoss);
-                      setQuickAlertDone(true);
-                      setTimeout(() => setQuickAlertDone(false), 2600);
-                    }}
-                    title="ตั้งแจ้งเตือนราคาที่จุดเป้าขายและตัดขาดทุนตามแผน AI"
-                    className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 border text-[11px] font-extrabold transition cursor-pointer shrink-0 ${
-                      quickAlertDone
-                        ? 'bg-[#E8FBF0] border-[#BBF7D0] text-[#009939]'
-                        : 'bg-[#FAFBFD] hover:bg-[#E8FBF0] border-[#EAEEF4] text-[#111111]'
+                    onClick={handleToggleTranslateNews}
+                    disabled={translatingNews}
+                    title={translateNews ? 'แสดงข่าวภาษาต้นฉบับ (EN)' : 'แปลพาดหัวข่าวเป็นภาษาไทย'}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-extrabold border transition cursor-pointer ${
+                      translateNews
+                        ? 'bg-[#111111] text-[#5DF591] border-[#111111]'
+                        : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] text-[#111111] border-[#E2E7EE]'
                     }`}
                   >
-                    {quickAlertDone ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[#009939]" />
-                        <span>ตั้งแล้ว</span>
-                      </>
+                    {translatingNews ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <>
-                        <BellPlus className="w-3.5 h-3.5 text-[#00B843]" />
-                        <span>เตือน</span>
-                      </>
+                      <Languages className="w-3.5 h-3.5" />
                     )}
-                  </motion.button>
-                )}
-
-                {activePlan && (
-                  <button
-                    type="button"
-                    onClick={() => setPlanRefreshNonce((n) => n + 1)}
-                    title="วิเคราะห์แผน AI ใหม่จากราคาล่าสุด"
-                    aria-label="วิเคราะห์แผน AI ใหม่"
-                    className="w-8 h-8 rounded-full flex items-center justify-center bg-[#F4F6FA] hover:bg-[#EAEFF5] border border-[#E2E7EE] text-[#475569] hover:text-[#111111] transition cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  </button>
-                )}
-
-                {activePlan && (
-                  <button
-                    type="button"
-                    onClick={handleCopyPlan}
-                    title={copiedPlan ? 'คัดลอกแผนแล้ว' : 'คัดลอกแผนเทรด'}
-                    aria-label={copiedPlan ? 'คัดลอกแผนแล้ว' : 'คัดลอกแผนเทรด'}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center border transition cursor-pointer ${
-                      copiedPlan
-                        ? 'bg-[#E8FBF0] border-[#BBF7D0] text-[#009939]'
-                        : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] border-[#E2E7EE] text-[#111111]'
-                    }`}
-                  >
-                    {copiedPlan ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{translateNews ? 'แปลไทยอัตโนมัติ' : 'แปลข่าวเป็นไทย'}</span>
                   </button>
                 )}
               </div>
-            </div>
 
-            {!activePlan ? (
-              <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
-                <Loader2 className="w-5 h-5 animate-spin text-[#00B843]" />
-                <span>กำลังคำนวณแผนเทรดจากแท่งเทียนจริง...</span>
-              </div>
-            ) : (
-              <>
-                {/* ONE Unified Horizon Selector (Synchronized Score & Action!) */}
-                {aiReport?.timeframePlans && (
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['SHORT', 'MEDIUM', 'LONG'] as TradeHorizon[]).map((h) => {
-                      const isSelected = selectedHorizon === h;
-                      const p = isSelected ? activePlan : aiReport.timeframePlans![h];
-                      const dotColor =
-                        p.action === 'ENTRY'
-                          ? 'bg-[#00C853]'
-                          : p.action === 'WAIT'
-                          ? 'bg-[#F59E0B]'
-                          : 'bg-[#EB3B5A]';
-                      return (
-                        <button
-                          key={h}
-                          type="button"
-                          onClick={() => setSelectedHorizon(h)}
-                          title={`${p.labelThai} • ${p.actionLabelThai}`}
-                          className={`rounded-2xl px-2.5 py-2 flex flex-col gap-1 border transition cursor-pointer min-w-0 text-left ${
-                            isSelected
-                              ? 'bg-[#111111] text-white border-[#111111] shadow-xs'
-                              : 'bg-[#F4F6FA] text-[#111111] border-[#EAEEF4] hover:border-[#CFD8E3]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1 w-full">
-                            <span className="inline-flex items-center gap-1 text-[11px] font-black truncate">
-                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
-                              {h === 'SHORT' ? 'สั้น' : h === 'MEDIUM' ? 'กลาง' : 'ยาว'}
-                            </span>
-                            <span
-                              className={`text-[11px] font-black tabular-nums ${
-                                isSelected ? 'text-[#5DF591]' : 'text-[#475569]'
-                              }`}
-                            >
-                              {p.convictionScore}
-                            </span>
-                          </div>
-                          <span
-                            className={`text-[10px] font-semibold truncate ${
-                              isSelected ? 'text-white/70' : 'text-[#94A3B8]'
-                            }`}
-                          >
-                            {h === 'SHORT' ? '1D–1M' : h === 'MEDIUM' ? '3M–1Y' : '3Y+'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Unified Verdict + Honest R:R Strip */}
-                <div
-                  className={`rounded-2xl p-3.5 border space-y-2.5 ${
-                    activePlan.action === 'ENTRY'
-                      ? 'bg-[#EEFCF3] border-[#BBF7D0]'
-                      : activePlan.action === 'WAIT'
-                      ? 'bg-[#FFF9EB] border-[#FDE68A]'
-                      : 'bg-[#FFF1F3] border-[#FECDD3]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                          activePlan.action === 'ENTRY'
-                            ? 'bg-[#5DF591] text-[#111111]'
-                            : activePlan.action === 'WAIT'
-                            ? 'bg-[#FEF3C7] text-[#B45309]'
-                            : 'bg-[#FFE4E8] text-[#E11D48]'
-                        }`}
-                      >
-                        {activePlan.action === 'ENTRY' ? (
-                          <CheckCircle2 className="w-4 h-4" />
-                        ) : activePlan.action === 'WAIT' ? (
-                          <Clock className="w-4 h-4" />
-                        ) : (
-                          <AlertTriangle className="w-4 h-4" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-[#111111] truncate">
-                          {activePlan.actionLabelThai}
-                        </div>
-                        <div className="text-[11px] font-semibold text-[#64748B] truncate">
-                          {activePlan.trendThai}
-                        </div>
-                      </div>
-                    </div>
-                    <MiniScoreRing score={activePlan.convictionScore} size={34} strokeWidth={3} />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span
-                      title={activePlan.durationBasisThai}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] font-extrabold text-[#111111]"
-                    >
-                      <Timer className="w-3.5 h-3.5 text-[#00B843]" />
-                      <span>{activePlan.estimatedDurationThai}</span>
-                    </span>
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#111111] text-[#5DF591] text-[11px] font-black tabular-nums">
-                      คุ้มค่า R:R {activePlan.riskReward}x
-                    </span>
-                  </div>
-                </div>
-
-                {/* Full Visual SVG Trade Track */}
-                <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] px-2.5 pt-2.5 pb-1.5">
-                  <TradeRangeTrackSVG
-                    asset={asset}
-                    currentPrice={liveMainPrice}
-                    stopLoss={activePlan.stopLoss}
-                    entryLow={activePlan.entryLow}
-                    entryHigh={activePlan.entryHigh}
-                    tp1={activePlan.takeProfit1}
-                    tp2={activePlan.takeProfit2}
-                  />
-                </div>
-
-                {/* 3 Plain-Thai Price Tiles (100% Identical to Chart!) */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-2xl bg-[#FFF9EB] border border-[#FDE68A] p-2.5 min-w-0">
-                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#B45309]">
-                      <Target className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        {activePlan.action === 'EXIT' ? 'แนวรับเฝ้าระวัง' : 'โซนเข้าซื้อ'}
-                      </span>
-                    </div>
-                    <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
-                      {formatAssetPrice(activePlan.entryLow, asset)}
-                    </div>
-                    <div className="text-[10px] font-bold text-[#94A3B8] tabular-nums truncate">
-                      – {formatAssetPrice(activePlan.entryHigh, asset)}
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2.5 min-w-0">
-                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#009939]">
-                      <TrendingUp className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        {activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าทำกำไร'}
-                      </span>
-                    </div>
-                    <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
-                      {formatAssetPrice(activePlan.takeProfit1, asset)}
-                    </div>
-                    <div className="text-[10px] font-bold text-[#0284C7] tabular-nums truncate">
-                      {isForex ? `+${planTp1Pips}p • ` : 'ถัดไป '}
-                      {formatAssetPrice(activePlan.takeProfit2, asset)}
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-[#FFF6F7] border border-[#FECDD3] p-2.5 min-w-0">
-                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#E11D48]">
-                      <ShieldAlert className="w-3 h-3 shrink-0" />
-                      <span className="truncate">ตัดขาดทุน</span>
-                    </div>
-                    <div className="text-[11px] sm:text-xs font-black text-[#111111] mt-1 tabular-nums leading-tight truncate">
-                      {formatAssetPrice(activePlan.stopLoss, asset)}
-                    </div>
-                    <div className="text-[10px] font-bold text-[#E11D48] tabular-nums truncate">
-                      {isForex ? `-${planSlPips} pips` : activePlan.timeframeHint}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Collapsible 3-Step Execution Checklist (100% Matched Prices & Action!) */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowPlanSteps((v) => !v)}
-                    className="w-full py-2 px-3 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] flex items-center justify-between text-xs font-extrabold text-[#475569] transition cursor-pointer"
-                  >
-                    <span>วิธีทำตามแผนนี้ (3 ขั้นตอน)</span>
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform duration-200 ${
-                        showPlanSteps ? 'rotate-180 text-[#111111]' : ''
-                      }`}
-                    />
-                  </button>
-
-                  <AnimatePresence initial={false}>
-                    {showPlanSteps && (
-                      <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.18 }}
-                        className="overflow-hidden"
-                      >
-                        <div className="mt-2 rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2">
-                          <p className="text-xs text-[#475569] font-semibold leading-relaxed">
-                            {activePlan.reasoningThai}
-                          </p>
-                          <ol className="space-y-1.5 text-xs text-[#111111]">
-                            {activePlan.planStepsThai.map((st, idx) => (
-                              <li key={idx} className="flex items-start gap-2 leading-relaxed">
-                                <span className="w-4 h-4 rounded-full bg-[#111111] text-[#5DF591] text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
-                                  {idx + 1}
-                                </span>
-                                <span>{st}</span>
-                              </li>
-                            ))}
-                          </ol>
-                          <div className="text-[11px] text-[#64748B] pt-1.5 border-t border-[#EAEEF4]">
-                            {activePlan.invalidationThai}
-                          </div>
-                        </div>
-                      </motion.div>
+              {/* Interactive Stacked Sentiment Meter + Clickable Filter Chips */}
+              {newsSentimentStats.total > 0 && (
+                <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-4 space-y-3">
+                  <div className="h-3 w-full rounded-full overflow-hidden flex bg-[#E2E8F0]">
+                    {newsSentimentStats.posPct > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setNewsFilter((f) => (f === 'POSITIVE' ? 'ALL' : 'POSITIVE'))}
+                        title={`ข่าวเชิงบวก ${newsSentimentStats.pos} ข่าว`}
+                        className="h-full bg-[#00C853] hover:opacity-90 transition cursor-pointer"
+                        style={{ width: `${newsSentimentStats.posPct}%` }}
+                      />
                     )}
-                  </AnimatePresence>
-                </div>
-              </>
-            )}
-          </motion.section>
-
-          {/* B. QUICK POSITION SIZER (Dedicated Forex Leverage, Margin & Safety OR Stock Simulator) */}
-          <section className="rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#E8FBF0] text-[#009939] flex items-center justify-center shrink-0">
-                  <Calculator className="w-4 h-4" />
-                </div>
-                <h3 className="text-sm font-black text-[#111111] truncate">
-                  {isForex ? 'คำนวณออกไม้ & Margin' : 'จำลองงบ & ผลตอบแทน'}
-                </h3>
-              </div>
-              <span className="text-xs font-black text-[#008531] bg-[#E8FBF0] px-2.5 py-1 rounded-full tabular-nums shrink-0">
-                {isForex && fxSizing
-                  ? `${fxSizing.totalLots.toFixed(2)} Lot`
-                  : `${formatShares(estShares)} ${
-                      asset.category === 'CRYPTO'
-                        ? asset.symbol.replace(/USD$/i, '')
-                        : asset.category === 'GOLD'
-                        ? 'หน่วย'
-                        : 'หุ้น'
-                    }`}
-              </span>
-            </div>
-
-            {isForex && fxSizing ? (
-              <div className="space-y-3">
-                {/* Forex Account Equity Input (No stock budget preset buttons!) */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-[#64748B]">
-                    <span>ทุนในพอร์ต Forex (Equity)</span>
-                    <span className="text-[#111111] font-extrabold tabular-nums">
-                      ≈ ${fxSizing.equityUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
-                    </span>
-                  </div>
-                  <div className="bg-[#FAFBFD] rounded-2xl border border-[#EAEEF4] px-3.5 py-2 flex items-center gap-2">
-                    <span className="text-sm font-black text-[#111111]">฿</span>
-                    <input
-                      type="number"
-                      min="100"
-                      step="500"
-                      value={planBudgetTHB}
-                      onChange={(e) => setPlanBudgetTHB(e.target.value)}
-                      className="w-full bg-transparent text-sm font-black text-[#111111] tabular-nums focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Risk %, Leverage & Split Orders */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[11px] font-bold text-[#64748B]">ความเสี่ยงต่อการเทรด (% Risk)</span>
-                    <div className="flex items-center gap-1">
-                      {[0.5, 1, 2, 3, 5].map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          onClick={() => setFxRiskPct(r)}
-                          className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
-                            fxRiskPct === r
-                              ? 'bg-[#5DF591] text-[#111111]'
-                              : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
-                          }`}
-                        >
-                          {r}%
-                        </button>
-                      ))}
-                    </div>
+                    {newsSentimentStats.neuPct > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setNewsFilter((f) => (f === 'NEUTRAL' ? 'ALL' : 'NEUTRAL'))}
+                        title={`ข่าวเป็นกลาง ${newsSentimentStats.neu} ข่าว`}
+                        className="h-full bg-[#94A3B8] hover:opacity-90 transition cursor-pointer"
+                        style={{ width: `${newsSentimentStats.neuPct}%` }}
+                      />
+                    )}
+                    {newsSentimentStats.negPct > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setNewsFilter((f) => (f === 'NEGATIVE' ? 'ALL' : 'NEGATIVE'))}
+                        title={`ข่าวเชิงลบ ${newsSentimentStats.neg} ข่าว`}
+                        className="h-full bg-[#EB3B5A] hover:opacity-90 transition cursor-pointer"
+                        style={{ width: `${newsSentimentStats.negPct}%` }}
+                      />
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[11px] font-bold text-[#64748B]">เลเวอเรจ (Leverage)</span>
-                    <div className="flex items-center gap-1 flex-wrap">
-                      {[50, 100, 200, 500, 1000].map((lv) => (
-                        <button
-                          key={lv}
-                          type="button"
-                          onClick={() => setFxLeverage(lv)}
-                          className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
-                            fxLeverage === lv
-                              ? 'bg-[#111111] text-white'
-                              : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
-                          }`}
-                        >
-                          1:{lv}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[11px] font-bold text-[#64748B]">จุดออกไม้ (Split Orders)</span>
-                    <div className="flex items-center gap-1">
-                      {[1, 2, 3].map((cnt) => (
-                        <button
-                          key={cnt}
-                          type="button"
-                          onClick={() => setFxSplitOrders(cnt)}
-                          className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
-                            fxSplitOrders === cnt
-                              ? 'bg-[#111111] text-white'
-                              : 'bg-[#F4F6FA] border border-[#EAEEF4] text-[#475569]'
-                          }`}
-                        >
-                          {cnt} ไม้
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Exact Split Entry Point Ladder */}
-                <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10.5px] font-extrabold text-[#64748B]">
-                    <span>จุดออกไม้แนะนำ ({fxSizing.orders} ไม้ × {fxSizing.perOrderLot.toFixed(2)} Lot)</span>
-                    <span className="text-[#E11D48] tabular-nums">
-                      SL {formatAssetPrice(activePlan?.stopLoss ?? liveMainPrice, asset)} ({fxSizing.slPips}p)
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    {fxSizing.entryLadder.map((step) => (
-                      <div
-                        key={step.orderIndex}
-                        className="flex items-center justify-between text-[11px] bg-white rounded-xl px-2.5 py-1.5 border border-[#EAEEF4] tabular-nums"
-                      >
-                        <span className="font-bold text-[#475569]">{step.roleThai}</span>
-                        <div className="flex items-center gap-2 font-black text-[#111111]">
-                          <span>@ {formatAssetPrice(step.price, asset)}</span>
-                          <span className="text-[#008531] bg-[#E8FBF0] px-1.5 py-0.5 rounded-md text-[10px]">
-                            {step.lots.toFixed(2)} Lot
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Margin & Capital Safety Analytics Box */}
-                <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[11px] font-extrabold text-[#111111]">
-                      Margin & ความปลอดภัยพอร์ต
-                    </span>
-                    <span
-                      className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                        fxSizing.safetyStatus === 'SAFE'
-                          ? 'bg-[#E8FBF0] text-[#008531]'
-                          : fxSizing.safetyStatus === 'MODERATE'
-                          ? 'bg-[#FFF9EB] text-[#B45309]'
-                          : 'bg-[#FFF0F2] text-[#E11D48]'
-                      }`}
-                    >
-                      {fxSizing.safetyLabelThai}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
-                    <div className="rounded-xl bg-white border border-[#EAEEF4] p-2">
-                      <div className="text-[10px] font-bold text-[#64748B]">Margin ที่ใช้ (1:{fxLeverage})</div>
-                      <div className="font-black text-[#111111] mt-0.5">
-                        ฿{fxSizing.marginRequiredTHB.toLocaleString()} (${fxSizing.marginRequiredUSD.toFixed(1)})
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-white border border-[#EAEEF4] p-2 text-right">
-                      <div className="text-[10px] font-bold text-[#64748B]">Free Margin คงเหลือ</div>
-                      <div className="font-black text-[#009939] mt-0.5">
-                        ฿{fxSizing.freeMarginTHB.toLocaleString()} (${fxSizing.freeMarginUSD.toFixed(1)})
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-white border border-[#EAEEF4] p-2">
-                      <div className="text-[10px] font-bold text-[#64748B]">Margin Level</div>
-                      <div
-                        className={`font-black mt-0.5 ${
-                          fxSizing.marginLevelPct >= 500
-                            ? 'text-[#009939]'
-                            : fxSizing.marginLevelPct >= 200
-                            ? 'text-[#B45309]'
-                            : 'text-[#E11D48]'
-                        }`}
-                      >
-                        {fxSizing.marginLevelPct >= 9999 ? '9,999%+' : `${fxSizing.marginLevelPct.toLocaleString()}%`}
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-white border border-[#EAEEF4] p-2 text-right">
-                      <div className="text-[10px] font-bold text-[#64748B]">ทนลากก่อน Stop Out</div>
-                      <div className="font-black text-[#111111] mt-0.5">
-                        ~{fxSizing.drawdownBufferPips.toLocaleString()} pips
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : (() => {
-              const budgetVal = Math.max(0, parseFloat(planBudgetTHB) || 0);
-              const thbPerUnit = asset.currency === 'USD' ? Math.max(1, fxRate) : 1;
-              const unitLabel =
-                asset.category === 'CRYPTO'
-                  ? asset.symbol.replace(/USD$/i, '')
-                  : asset.category === 'GOLD'
-                  ? 'หน่วย'
-                  : 'หุ้น';
-              const entryRef = planEntryRef || liveMainPrice || 1;
-              const tp1Px = activePlan?.takeProfit1 ?? liveMainPrice * 1.08;
-              const tp2Px = activePlan?.takeProfit2 ?? liveMainPrice * 1.15;
-              const slPx = activePlan?.stopLoss ?? liveMainPrice * 0.94;
-              const eHiPx = activePlan?.entryHigh ?? liveMainPrice * 0.98;
-              const eLoPx = activePlan?.entryLow ?? liveMainPrice * 0.95;
-              const isEntryNow = activePlan?.action === 'ENTRY';
-
-              const tp2ProfitTHB =
-                entryRef > 0 && tp2Px > entryRef
-                  ? ((tp2Px - entryRef) / entryRef) * budgetVal
-                  : estProfitTHB * 1.6;
-              const tp1Pct = entryRef > 0 ? ((tp1Px - entryRef) / entryRef) * 100 : 0;
-              const tp2Pct = entryRef > 0 ? ((tp2Px - entryRef) / entryRef) * 100 : 0;
-              const slPct = entryRef > 0 ? ((slPx - entryRef) / entryRef) * 100 : 0;
-              const rrRatio = activePlan?.riskReward ?? (estLossTHB > 0 ? estProfitTHB / estLossTHB : 0);
-
-              // Dividend synced with current budget (net after 15% US / 10% TH tax)
-              const divYieldPct =
-                dividendReport?.divYieldPct ??
-                (typeof asset.divYield === 'number' && asset.divYield > 0 ? asset.divYield : 0);
-              const taxMult = asset.currency === 'USD' ? 0.85 : 0.9;
-              const estDivAnnualTHB =
-                divYieldPct > 0 ? budgetVal * (divYieldPct / 100) * taxMult : 0;
-
-              // Stock tranche split (1, 2, or 3 entries) synced with activePlan action!
-              const firstPrice = isEntryNow ? liveMainPrice : Math.min(liveMainPrice, eHiPx);
-              const trancheWeights =
-                stockTranches === 1 ? [1] : stockTranches === 2 ? [0.5, 0.5] : [0.4, 0.35, 0.25];
-              const tranchePrices =
-                stockTranches === 1
-                  ? [firstPrice]
-                  : stockTranches === 2
-                  ? [firstPrice, Math.min(firstPrice, eLoPx)]
-                  : [
-                      firstPrice,
-                      Math.min(firstPrice, (eLoPx + eHiPx) / 2),
-                      Math.min(firstPrice, eLoPx),
-                    ];
-              const trancheLabels =
-                stockTranches === 1
-                  ? [isEntryNow ? 'ไม้เดียว (ราคาปัจจุบัน)' : 'ไม้เดียว (รอเข้าโซนรับ AI)']
-                  : stockTranches === 2
-                  ? [
-                      isEntryNow ? 'ไม้ที่ 1 (ราคาปัจจุบัน)' : 'ไม้ที่ 1 (ขอบบนโซนรับ AI)',
-                      'ไม้ที่ 2 (ขอบล่างโซนรับ AI)',
-                    ]
-                  : [
-                      isEntryNow ? 'ไม้ที่ 1 (ราคาปัจจุบัน)' : 'ไม้ที่ 1 (ขอบบนโซนรับ AI)',
-                      'ไม้ที่ 2 (กลางโซนรับ AI)',
-                      'ไม้ที่ 3 (ขอบล่างโซนรับ AI)',
-                    ];
-
-              // DCA Projection (conservative realistic 8% p.a. equity/ETF + net dividend yield capped cleanly)
-              const baseAnnualGrowth =
-                asset.category === 'TH_STOCK' || asset.category === 'TH_DR'
-                  ? 0.055
-                  : asset.category === 'GOLD'
-                  ? 0.065
-                  : 0.085;
-              const netDivRate = (divYieldPct / 100) * taxMult;
-              const totalAnnualRate = Math.min(0.15, baseAnnualGrowth + netDivRate);
-              const monthlyRate = totalAnnualRate / 12;
-              const totalMonths = stockDcaYears * 12;
-              const dcaPrincipal = budgetVal * totalMonths;
-              const dcaFutureVal =
-                monthlyRate > 0
-                  ? budgetVal * ((Math.pow(1 + monthlyRate, totalMonths) - 1) / monthlyRate)
-                  : dcaPrincipal;
-              const dcaGain = Math.max(0, dcaFutureVal - dcaPrincipal);
-              const dcaPrincipalPct =
-                dcaFutureVal > 0 ? Math.min(95, Math.max(15, (dcaPrincipal / dcaFutureVal) * 100)) : 100;
-              const dcaEndDivAnnual = dcaFutureVal * netDivRate;
-
-              return (
-                <div className="space-y-3.5">
-                  {/* Mode Switcher: Lump Sum vs Monthly DCA with Sliding Spring Pill */}
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4]">
+                  <div className="flex items-center gap-2 flex-wrap">
                     {(
                       [
-                        { id: 'LUMP' as const, label: 'ลงทุนก้อนเดียว' },
-                        { id: 'DCA' as const, label: 'DCA รายเดือน' },
+                        { id: 'ALL' as const, label: `ทั้งหมด (${newsSentimentStats.total})`, dot: 'bg-[#111111]' },
+                        { id: 'POSITIVE' as const, label: `เชิงบวก ${newsSentimentStats.posPct}% (${newsSentimentStats.pos})`, dot: 'bg-[#00C853]' },
+                        { id: 'NEUTRAL' as const, label: `เป็นกลาง ${newsSentimentStats.neuPct}% (${newsSentimentStats.neu})`, dot: 'bg-[#94A3B8]' },
+                        { id: 'NEGATIVE' as const, label: `เชิงลบ ${newsSentimentStats.negPct}% (${newsSentimentStats.neg})`, dot: 'bg-[#EB3B5A]' },
                       ]
-                    ).map((m) => {
-                      const active = stockSimMode === m.id;
+                    ).map((pill) => {
+                      const active = newsFilter === pill.id;
                       return (
-                        <motion.button
-                          key={m.id}
+                        <button
+                          key={pill.id}
                           type="button"
-                          whileTap={{ scale: 0.96 }}
-                          onClick={() => setStockSimMode(m.id)}
-                          className={`relative py-1.5 rounded-xl text-[11px] font-extrabold transition-colors cursor-pointer ${
-                            active ? 'text-white' : 'text-[#64748B] hover:text-[#111111]'
+                          onClick={() => setNewsFilter(pill.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border transition cursor-pointer tabular-nums ${
+                            active
+                              ? 'bg-[#111111] text-white border-[#111111]'
+                              : 'bg-white text-[#475569] border-[#EAEEF4] hover:border-[#CBD5E1]'
                           }`}
                         >
-                          {active && (
-                            <motion.span
-                              layoutId="kairo-stock-sim-tab"
-                              transition={{ type: 'spring', stiffness: 440, damping: 32 }}
-                              className="absolute inset-0 rounded-xl kairo-spring-pill shadow-2xs"
-                            />
-                          )}
-                          <span className="relative z-10">{m.label}</span>
-                        </motion.button>
+                          <span className={`w-2 h-2 rounded-full ${pill.dot}`} />
+                          <span>{pill.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {loadingDetail && news.length === 0 ? (
+                <div className="py-10 flex items-center justify-center">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#00B843]" />
+                </div>
+              ) : filteredNews.length === 0 ? (
+                <div className="py-8 text-center text-xs font-bold text-[#94A3B8]">
+                  ยังไม่มีข่าวในหมวดที่เลือก
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {visibleNews.map((item) => {
+                      const sentDot =
+                        item.sentiment === 'POSITIVE'
+                          ? 'bg-[#00C853]'
+                          : item.sentiment === 'NEGATIVE'
+                          ? 'bg-[#EB3B5A]'
+                          : 'bg-[#CBD5E1]';
+                      const sentTitle =
+                        item.sentiment === 'POSITIVE'
+                          ? 'ข่าวเชิงบวก'
+                          : item.sentiment === 'NEGATIVE'
+                          ? 'ข่าวเชิงลบ'
+                          : 'ข่าวเป็นกลาง';
+                      const thTitle = translateNews ? translatedTitles[item.id] : null;
+
+                      return (
+                        <a
+                          key={item.id}
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-2xl bg-[#FAFBFD] hover:bg-[#F4F6FA] border border-[#EAEEF4] p-4 transition group flex flex-col justify-between gap-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                title={sentTitle}
+                                className={`w-2 h-2 rounded-full shrink-0 ${sentDot}`}
+                              />
+                              <span className="font-bold text-[#475569] truncate">{item.source}</span>
+                            </div>
+                            <span className="text-[#009939] font-bold shrink-0">
+                              {formatRelativeThaiTime(item.publishedMs)}
+                            </span>
+                          </div>
+                          <div className="text-[13px] font-bold text-[#111111] group-hover:text-[#008531] leading-snug flex items-start justify-between gap-2">
+                            <div>
+                              <span>{thTitle || item.title}</span>
+                              {thTitle && thTitle !== item.title && (
+                                <div className="text-[11px] font-normal text-[#94A3B8] mt-1">
+                                  {item.title}
+                                </div>
+                              )}
+                            </div>
+                            <ExternalLink className="w-3.5 h-3.5 text-[#94A3B8] shrink-0 mt-0.5" />
+                          </div>
+                        </a>
                       );
                     })}
                   </div>
 
-                  {/* Quick Budget Chips */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {(stockSimMode === 'LUMP'
-                      ? [5000, 10000, 30000, 50000, 100000]
-                      : [3000, 5000, 10000, 20000, 30000]
-                    ).map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => setPlanBudgetTHB(String(v))}
-                        className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold transition cursor-pointer tabular-nums ${
-                          Number(planBudgetTHB) === v
-                            ? 'bg-[#5DF591] text-[#111111]'
-                            : 'bg-[#FAFBFD] border border-[#EAEEF4] text-[#64748B] hover:text-[#111111]'
+                  {filteredNews.length > 6 && (
+                    <button
+                      type="button"
+                      onClick={() => setNewsExpanded((v) => !v)}
+                      className="w-full py-2.5 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] text-xs font-extrabold text-[#111111] transition cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <span>{newsExpanded ? 'ย่อลง' : `ดูข่าวเพิ่มเติม (+${filteredNews.length - 6})`}</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          newsExpanded ? 'rotate-180' : ''
                         }`}
-                      >
-                        ฿{(v / 1000).toFixed(0)}k
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Budget Input with Live USD Equivalent */}
-                  <div className="bg-[#FAFBFD] rounded-2xl border border-[#EAEEF4] px-3.5 py-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <span className="text-sm font-black text-[#111111]">฿</span>
-                      <input
-                        type="number"
-                        min="50"
-                        step="500"
-                        value={planBudgetTHB}
-                        onChange={(e) => setPlanBudgetTHB(e.target.value)}
-                        className="w-full bg-transparent text-sm font-black text-[#111111] tabular-nums focus:outline-none"
                       />
-                    </div>
-                    <span className="text-[10.5px] font-bold text-[#64748B] shrink-0 tabular-nums">
-                      {stockSimMode === 'DCA'
-                        ? '/ เดือน'
-                        : asset.currency === 'USD'
-                        ? `≈ $${(budgetVal / thbPerUnit).toLocaleString('en-US', { maximumFractionDigits: 0 })}`
-                        : `${formatShares(estShares)} ${unitLabel}`}
-                    </span>
-                  </div>
-
-                  {stockSimMode === 'LUMP' ? (
-                    <>
-                      {/* Tranche Split Selector (1 / 2 / 3 ไม้) */}
-                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-extrabold text-[#111111]">
-                            แผนแบ่งไม้ทยอยซื้อ
-                          </span>
-                          <div className="inline-flex items-center gap-1">
-                            {([1, 2, 3] as const).map((cnt) => (
-                              <button
-                                key={cnt}
-                                type="button"
-                                onClick={() => setStockTranches(cnt)}
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold transition cursor-pointer ${
-                                  stockTranches === cnt
-                                    ? 'bg-[#111111] text-white'
-                                    : 'bg-white border border-[#EAEEF4] text-[#64748B]'
-                                }`}
-                              >
-                                {cnt} ไม้
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          {trancheWeights.map((w, idx) => {
-                            const tBudget = budgetVal * w;
-                            const tPrice = tranchePrices[idx] || liveMainPrice || 1;
-                            const tShares = (tBudget / thbPerUnit) / Math.max(0.0001, tPrice);
-                            return (
-                              <div
-                                key={idx}
-                                className="flex items-center justify-between gap-2 rounded-xl bg-white border border-[#EAEEF4] px-2.5 py-1.5 text-[11px] tabular-nums"
-                              >
-                                <span className="font-bold text-[#64748B] truncate">
-                                  {trancheLabels[idx]}
-                                </span>
-                                <span className="font-black text-[#111111] shrink-0">
-                                  ฿{Math.round(tBudget).toLocaleString()}{' '}
-                                  <span className="text-[#009939] font-extrabold">
-                                    ({formatShares(tShares)})
-                                  </span>
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 3 Visual Scenario Tiles: TP1 / TP2 / SL */}
-                      <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
-                        <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2">
-                          <div className="text-[9.5px] font-bold text-[#008531]">เป้าแรก TP1</div>
-                          <div className="text-xs font-black text-[#009939] mt-0.5">
-                            +{formatCurrency(estProfitTHB, 'THB', 0, 0)}
-                          </div>
-                          <div className="text-[9.5px] font-bold text-[#008531]">
-                            {tp1Pct >= 0 ? '+' : ''}
-                            {tp1Pct.toFixed(1)}%
-                          </div>
-                        </div>
-                        <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] p-2">
-                          <div className="text-[9.5px] font-bold text-[#008531]">เป้าหลัก TP2</div>
-                          <div className="text-xs font-black text-[#009939] mt-0.5">
-                            +{formatCurrency(tp2ProfitTHB, 'THB', 0, 0)}
-                          </div>
-                          <div className="text-[9.5px] font-bold text-[#008531]">
-                            {tp2Pct >= 0 ? '+' : ''}
-                            {tp2Pct.toFixed(1)}%
-                          </div>
-                        </div>
-                        <div className="rounded-2xl bg-[#FFF0F2] border border-[#FECDD3] p-2">
-                          <div className="text-[9.5px] font-bold text-[#E11D48]">ตัดขาดทุน SL</div>
-                          <div className="text-xs font-black text-[#E11D48] mt-0.5">
-                            -{formatCurrency(estLossTHB, 'THB', 0, 0)}
-                          </div>
-                          <div className="text-[9.5px] font-bold text-[#E11D48]">
-                            {slPct.toFixed(1)}%
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Visual Green Reward vs Red Risk Split Bar */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[10.5px] font-bold">
-                          <span className="text-[#64748B]">สัดส่วนผลตอบแทนต่อความเสี่ยง</span>
-                          <span className="font-black text-[#111111] tabular-nums">
-                            R:R 1 : {rrRatio.toFixed(1)}
-                          </span>
-                        </div>
-                        <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[#F1F5F9]">
-                          <div
-                            className="bg-[#00C853] h-full transition-all duration-300"
-                            style={{ width: `${rewardBarPct}%` }}
-                          />
-                          <div
-                            className="bg-[#EB3B5A] h-full transition-all duration-300"
-                            style={{ width: `${100 - rewardBarPct}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Auto-Synced Dividend Bonus Strip */}
-                      {estDivAnnualTHB > 0 && (
-                        <div className="rounded-2xl bg-[#EEFCF3] border border-[#BBF7D0] px-3 py-2.5 flex items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <Coins className="w-3.5 h-3.5 text-[#009939] shrink-0" />
-                            <span className="font-extrabold text-[#008531] truncate">
-                              ปันผลสุทธิจากงบนี้
-                            </span>
-                          </div>
-                          <span className="font-black text-[#009939] tabular-nums shrink-0">
-                            ฿{Math.round(estDivAnnualTHB).toLocaleString()}/ปี
-                          </span>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    /* Monthly DCA Accumulation Projection */
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-[#64748B]">ระยะเวลาสะสม</span>
-                        <div className="flex items-center gap-1">
-                          {[1, 3, 5, 10].map((yr) => (
-                            <button
-                              key={yr}
-                              type="button"
-                              onClick={() => setStockDcaYears(yr)}
-                              className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold transition cursor-pointer ${
-                                stockDcaYears === yr
-                                  ? 'bg-[#111111] text-white'
-                                  : 'bg-[#FAFBFD] border border-[#EAEEF4] text-[#64748B]'
-                              }`}
-                            >
-                              {yr} ปี
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl bg-[#FAFBFD] border border-[#EAEEF4] p-3.5 space-y-2.5">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-[11px] font-bold text-[#64748B]">
-                            พอร์ตคาดการณ์ ({stockDcaYears} ปี)
-                          </span>
-                          <span className="text-lg font-black text-[#009939] tabular-nums">
-                            ฿{Math.round(dcaFutureVal).toLocaleString()}
-                          </span>
-                        </div>
-
-                        {/* Principal vs Compounded Gain Visual Bar */}
-                        <div className="h-3 w-full rounded-full overflow-hidden flex bg-[#EAEFF5]">
-                          <div
-                            className="h-full bg-[#64748B] transition-all duration-500"
-                            style={{ width: `${dcaPrincipalPct}%` }}
-                          />
-                          <div
-                            className="h-full bg-[#00C853] transition-all duration-500"
-                            style={{ width: `${100 - dcaPrincipalPct}%` }}
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
-                          <div>
-                            <div className="text-[#64748B] font-bold flex items-center gap-1">
-                              <span className="w-2 h-2 rounded-full bg-[#64748B]" />
-                              เงินต้นสะสม
-                            </div>
-                            <div className="font-black text-[#111111] mt-0.5">
-                              ฿{Math.round(dcaPrincipal).toLocaleString()}
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <div className="text-[#008531] font-bold flex items-center justify-end gap-1">
-                              <span className="w-2 h-2 rounded-full bg-[#00C853]" />
-                              ผลตอบแทนทบต้น
-                            </div>
-                            <div className="font-black text-[#009939] mt-0.5">
-                              +฿{Math.round(dcaGain).toLocaleString()}
-                            </div>
-                          </div>
-                        </div>
-
-                        {dcaEndDivAnnual > 0 && (
-                          <div className="pt-2 border-t border-[#EAEEF4] flex items-center justify-between text-[11px] tabular-nums">
-                            <span className="font-bold text-[#64748B]">ปันผลสุทธิเมื่อครบ {stockDcaYears} ปี</span>
-                            <span className="font-black text-[#009939]">
-                              ≈ ฿{Math.round(dcaEndDivAnnual).toLocaleString()}/ปี
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    </button>
                   )}
-                </div>
-              );
-            })()}
-
-            {/* Forex-only Reward vs Risk Split Bar */}
-            {isForex && (
-              <div className="space-y-1.5">
-                <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[#F1F5F9]">
-                  <div
-                    className="bg-[#00C853] h-full transition-all duration-300"
-                    style={{ width: `${rewardBarPct}%` }}
-                  />
-                  <div
-                    className="bg-[#EB3B5A] h-full transition-all duration-300"
-                    style={{ width: `${100 - rewardBarPct}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-xs font-black tabular-nums">
-                  <span className="text-[#009939]">
-                    +{formatCurrency(estProfitTHB, 'THB', 0, 0)} (TP1)
-                  </span>
-                  <span className="text-[#E11D48]">
-                    -{formatCurrency(estLossTHB, 'THB', 0, 0)} (SL)
-                  </span>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* C. PERSONAL COST MEMO (VISIBLE WHEN SET OR TOGGLED FROM TOP BAR) */}
-          {(showCostForm || myCostVal !== null) && (
-            <section className="rounded-3xl bg-white border border-[#EAEEF4] p-4 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-[#111111] flex items-center gap-1.5">
-                  <BookmarkCheck className="w-4 h-4 text-[#00B843]" />
-                  <span>ต้นทุนเฉลี่ยของฉัน</span>
-                </span>
-                {myPnlPct !== null && (
-                  <span
-                    className={`text-xs font-black px-2 py-0.5 rounded-full tabular-nums ${
-                      myPnlPct >= 0
-                        ? 'bg-[#E8FBF0] text-[#009939]'
-                        : 'bg-[#FFF0F2] text-[#E11D48]'
-                    }`}
-                  >
-                    {formatPercent(myPnlPct)}
-                  </span>
-                )}
-              </div>
-              <form onSubmit={handleCostSave} className="flex gap-1.5">
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={costInput}
-                  onChange={(e) => setCostInput(e.target.value)}
-                  placeholder={`${liveMainPrice}`}
-                  className="flex-1 min-w-0 px-3.5 py-2 rounded-2xl bg-[#FAFBFD] border border-[#E2E7EE] focus:border-[#111111] text-sm font-bold text-[#111111] tabular-nums"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-2xl bg-[#5DF591] hover:bg-[#4BE880] text-xs font-extrabold text-[#111111] cursor-pointer"
-                >
-                  บันทึก
-                </button>
-                {myCostVal !== null && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSaveCostNote(null);
-                      setCostInput('');
-                    }}
-                    className="px-3 py-2 rounded-2xl bg-[#F4F6FA] text-xs font-bold text-[#64748B] cursor-pointer"
-                  >
-                    ลบ
-                  </button>
-                )}
-              </form>
-            </section>
-          )}
-
-          {/* D. LIVE NEWS FEED CARD WITH ICON-ONLY TRANSLATE & SENTIMENT DOTS (KEPT UNCHANGED IN LIGHT STYLE) */}
-          <section className="kairo-news-card rounded-3xl bg-white border border-[#EAEEF4] p-5 shadow-[0_2px_16px_rgba(17,17,17,0.025)] space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-[#E8FBF0] flex items-center justify-center text-[#009939]">
-                  <Newspaper className="w-4 h-4" />
-                </div>
-                <h3 className="text-sm font-black text-[#111111]">ข่าวล่าสุด</h3>
-                {news.length > 0 && (
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#F3F5F8] text-[#475569] tabular-nums">
-                    {news.length}
-                  </span>
-                )}
-              </div>
-
-              {hasEnglishNews && (
-                <button
-                  type="button"
-                  onClick={handleToggleTranslateNews}
-                  disabled={translatingNews}
-                  title={translateNews ? 'แสดงข่าวภาษาต้นฉบับ (EN)' : 'แปลพาดหัวข่าวเป็นภาษาไทย'}
-                  aria-label={
-                    translateNews ? 'แสดงข่าวภาษาต้นฉบับ (EN)' : 'แปลพาดหัวข่าวเป็นภาษาไทย'
-                  }
-                  className={`w-9 h-9 rounded-full flex items-center justify-center border transition cursor-pointer ${
-                    translateNews
-                      ? 'bg-[#111111] text-[#5DF591] border-[#111111]'
-                      : 'bg-[#F4F6FA] hover:bg-[#EAEFF5] text-[#111111] border-[#E2E7EE]'
-                  }`}
-                >
-                  {translatingNews ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Languages className="w-4 h-4" />
-                  )}
-                </button>
+                </>
               )}
-            </div>
-
-            {loadingDetail && news.length === 0 ? (
-              <div className="py-6 flex items-center justify-center">
-                <Loader2 className="w-4 h-4 animate-spin text-[#00B843]" />
-              </div>
-            ) : news.length === 0 ? (
-              <div className="py-4 text-center text-xs text-[#94A3B8]">—</div>
-            ) : (
-              <>
-                <div className="divide-y divide-[#F1F5F9]">
-                  {visibleNews.map((item) => {
-                    const sentDot =
-                      item.sentiment === 'POSITIVE'
-                        ? 'bg-[#00C853]'
-                        : item.sentiment === 'NEGATIVE'
-                        ? 'bg-[#EB3B5A]'
-                        : 'bg-[#CBD5E1]';
-                    const sentTitle =
-                      item.sentiment === 'POSITIVE'
-                        ? 'ข่าวเชิงบวก'
-                        : item.sentiment === 'NEGATIVE'
-                        ? 'ข่าวเชิงลบ'
-                        : 'ข่าวเป็นกลาง';
-                    const thTitle = translateNews ? translatedTitles[item.id] : null;
-
-                    return (
-                      <a
-                        key={item.id}
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block py-3 first:pt-1 last:pb-1 hover:bg-[#FAFBFD] -mx-2 px-2 rounded-xl transition group"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              title={sentTitle}
-                              className={`w-2 h-2 rounded-full shrink-0 ${sentDot}`}
-                            />
-                            <span className="font-bold text-[#475569] truncate">{item.source}</span>
-                          </div>
-                          <span className="text-[#009939] font-bold shrink-0">
-                            {formatRelativeThaiTime(item.publishedMs)}
-                          </span>
-                        </div>
-                        <div className="text-[13px] font-bold text-[#111111] group-hover:text-[#008531] leading-snug flex items-start justify-between gap-2">
-                          <div>
-                            <span>{thTitle || item.title}</span>
-                            {thTitle && thTitle !== item.title && (
-                              <div className="text-[11px] font-normal text-[#94A3B8] mt-0.5">
-                                {item.title}
-                              </div>
-                            )}
-                          </div>
-                          <ExternalLink className="w-3.5 h-3.5 text-[#94A3B8] shrink-0 mt-0.5" />
-                        </div>
-                      </a>
-                    );
-                  })}
-                </div>
-
-                {news.length > 4 && (
-                  <button
-                    type="button"
-                    onClick={() => setNewsExpanded((v) => !v)}
-                    className="w-full py-2 rounded-2xl bg-[#F4F6FA] hover:bg-[#EAEFF5] text-xs font-extrabold text-[#111111] transition cursor-pointer flex items-center justify-center gap-1"
-                  >
-                    <span>{newsExpanded ? 'ย่อลง' : `+${news.length - 4}`}</span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        newsExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                )}
-              </>
-            )}
-          </section>
-        </div>
-      </div>
+            </section>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

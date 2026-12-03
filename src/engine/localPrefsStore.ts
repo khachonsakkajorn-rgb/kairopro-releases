@@ -13,6 +13,7 @@ function normalizePrefs(raw: Partial<UserGuidePrefs> | null | undefined): UserGu
     ...raw,
     watchlist: Array.isArray(raw.watchlist) ? raw.watchlist : INITIAL_PREFS.watchlist,
     costNotes: raw.costNotes && typeof raw.costNotes === 'object' ? raw.costNotes : {},
+    assetMemos: raw.assetMemos && typeof raw.assetMemos === 'object' ? raw.assetMemos : {},
     alerts: Array.isArray(raw.alerts) ? raw.alerts : [],
     notifications: Array.isArray(raw.notifications) ? raw.notifications : [],
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,

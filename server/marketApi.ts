@@ -4458,10 +4458,27 @@ const detailResponseCache = new Map<string, { expiresAt: number; payload: any }>
 
 export function marketApiPlugin(): Plugin {
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
+  let unhandledGuardAttached = false;
 
   return {
     name: 'dime-real-universe-api',
     configureServer(server) {
+      if (!unhandledGuardAttached) {
+        unhandledGuardAttached = true;
+        process.on('unhandledRejection', (reason: any) => {
+          const code = reason?.cause?.code || reason?.code || '';
+          if (
+            code === 'ECONNRESET' ||
+            code === 'ETIMEDOUT' ||
+            code === 'UND_ERR_CONNECT_TIMEOUT' ||
+            reason?.name === 'AbortError' ||
+            reason?.name === 'TimeoutError'
+          ) {
+            return;
+          }
+          console.warn('[marketApi] Transient async rejection:', reason?.message || reason);
+        });
+      }
       syncUniverseNow(true).catch(() => {});
       if (intervalTimer) clearInterval(intervalTimer);
       intervalTimer = setInterval(() => {

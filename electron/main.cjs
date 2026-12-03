@@ -1,4 +1,16 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, shell, session, dialog } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  nativeImage,
+  nativeTheme,
+  screen,
+  ipcMain,
+  shell,
+  session,
+  dialog,
+} = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -29,6 +41,119 @@ let configuredFeedUrl = DEFAULT_MANIFEST_URL;
 let latestManifest = null;
 let verifiedDownloadUrl = null;
 let downloadedInstallerPath = null;
+let desktopPrefs = {
+  themeMode: 'light',
+  closeToTray: true,
+  openAtLogin: false,
+};
+
+const gotInstanceLock = app.requestSingleInstanceLock();
+if (!gotInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
+function getDesktopPrefsPath() {
+  return path.join(app.getPath('userData'), 'kairopro-desktop-prefs.json');
+}
+
+function getWindowStatePath() {
+  return path.join(app.getPath('userData'), 'kairopro-window-state.json');
+}
+
+function loadDesktopPrefs() {
+  try {
+    const raw = fs.readFileSync(getDesktopPrefsPath(), 'utf8');
+    const p = JSON.parse(raw);
+    desktopPrefs = {
+      themeMode: p?.themeMode === 'dark' ? 'dark' : 'light',
+      closeToTray: p?.closeToTray !== false,
+      openAtLogin: Boolean(p?.openAtLogin),
+    };
+  } catch {
+    desktopPrefs = { themeMode: 'light', closeToTray: true, openAtLogin: false };
+  }
+  try {
+    const login = app.getLoginItemSettings();
+    if (typeof login?.openAtLogin === 'boolean') {
+      desktopPrefs.openAtLogin = login.openAtLogin;
+    }
+  } catch {
+    // ignore
+  }
+  nativeTheme.themeSource = desktopPrefs.themeMode;
+}
+
+function saveDesktopPrefs(patch) {
+  desktopPrefs = { ...desktopPrefs, ...patch };
+  try {
+    fs.writeFileSync(getDesktopPrefsPath(), JSON.stringify(desktopPrefs, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+function loadWindowState() {
+  const defaults = { width: 1380, height: 880, isMaximized: false };
+  try {
+    const raw = fs.readFileSync(getWindowStatePath(), 'utf8');
+    const st = JSON.parse(raw);
+    if (!st || typeof st.width !== 'number' || typeof st.height !== 'number') return defaults;
+    const width = Math.max(960, Math.min(3840, Math.round(st.width)));
+    const height = Math.max(680, Math.min(2160, Math.round(st.height)));
+    if (typeof st.x === 'number' && typeof st.y === 'number') {
+      const display = screen.getDisplayMatching({
+        x: Math.round(st.x),
+        y: Math.round(st.y),
+        width,
+        height,
+      });
+      const area = display?.workArea;
+      if (
+        area &&
+        st.x >= area.x - width + 100 &&
+        st.x <= area.x + area.width - 100 &&
+        st.y >= area.y - 40 &&
+        st.y <= area.y + area.height - 80
+      ) {
+        return {
+          x: Math.round(st.x),
+          y: Math.round(st.y),
+          width,
+          height,
+          isMaximized: Boolean(st.isMaximized),
+        };
+      }
+    }
+    return { width, height, isMaximized: Boolean(st.isMaximized) };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveWindowState(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    const isMaximized = win.isMaximized();
+    const bounds = isMaximized ? win.getNormalBounds() : win.getBounds();
+    fs.writeFileSync(
+      getWindowStatePath(),
+      JSON.stringify({ ...bounds, isMaximized }, null, 2),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch {
+    // ignore
+  }
+}
 
 function isSafeExternalUrl(rawUrl) {
   try {
@@ -828,14 +953,19 @@ function buildNativeMenu() {
 }
 
 async function createWindow() {
+  const winState = loadWindowState();
+  const bgHex = desktopPrefs.themeMode === 'dark' ? '#0A0A0A' : '#F4F6FA';
+
   mainWindow = new BrowserWindow({
-    width: 1380,
-    height: 880,
+    x: winState.x,
+    y: winState.y,
+    width: winState.width,
+    height: winState.height,
     minWidth: 960,
     minHeight: 680,
     show: false,
     title: 'KairoPro — Real-Time Market & AI Wealth Terminal © Mr.KAJORN',
-    backgroundColor: '#F6F8FB',
+    backgroundColor: bgHex,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -848,17 +978,34 @@ async function createWindow() {
     },
   });
 
+  if (winState.isMaximized) {
+    mainWindow.maximize();
+  }
+
+  let saveBoundsTimer = null;
+  const scheduleBoundsSave = () => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => saveWindowState(mainWindow), 320);
+  };
+  mainWindow.on('resize', scheduleBoundsSave);
+  mainWindow.on('move', scheduleBoundsSave);
+  mainWindow.on('maximize', scheduleBoundsSave);
+  mainWindow.on('unmaximize', scheduleBoundsSave);
+
   mainWindow.once('ready-to-show', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
     }
   });
 
-  // Hide to Menu Bar / System Tray when closing window so live price alerts keep watching!
+  // Hide to Menu Bar / System Tray when closing window if closeToTray is enabled
   mainWindow.on('close', (event) => {
-    if (!isQuitting && tray) {
+    saveWindowState(mainWindow);
+    if (!isQuitting && tray && desktopPrefs.closeToTray) {
       event.preventDefault();
       mainWindow.hide();
+    } else if (!isQuitting) {
+      isQuitting = true;
     }
   });
 
@@ -867,6 +1014,36 @@ async function createWindow() {
       shell.openExternal(url);
     }
     return { action: 'deny' };
+  });
+
+  // Native Desktop Right-Click Context Menu (Cut / Copy / Paste / Select All)
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const menuItems = [];
+    if (params.isEditable) {
+      menuItems.push(
+        { role: 'undo', label: 'เลิกทำ' },
+        { role: 'redo', label: 'ทำซ้ำ' },
+        { type: 'separator' },
+        { role: 'cut', label: 'ตัด', enabled: params.editFlags.canCut },
+        { role: 'copy', label: 'คัดลอก', enabled: params.editFlags.canCopy },
+        { role: 'paste', label: 'วาง', enabled: params.editFlags.canPaste },
+        { type: 'separator' },
+        { role: 'selectAll', label: 'เลือกทั้งหมด' }
+      );
+    } else if (params.selectionText && params.selectionText.trim().length > 0) {
+      menuItems.push(
+        { role: 'copy', label: 'คัดลอกข้อความ' },
+        { role: 'selectAll', label: 'เลือกทั้งหมด' }
+      );
+    } else {
+      menuItems.push(
+        { role: 'reload', label: 'รีเฟรชหน้าจอ' },
+        { role: 'selectAll', label: 'เลือกทั้งหมด' }
+      );
+    }
+    if (menuItems.length > 0 && mainWindow && !mainWindow.isDestroyed()) {
+      Menu.buildFromTemplate(menuItems).popup({ window: mainWindow });
+    }
   });
 
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
@@ -975,6 +1152,57 @@ ipcMain.handle('kairo:installUpdate', () => {
 ipcMain.handle('kairo:openExternal', (_event, url) => {
   if (isSafeExternalUrl(url)) {
     return shell.openExternal(url);
+  }
+});
+
+ipcMain.handle('kairo:setTheme', (_event, mode) => {
+  const clean = mode === 'dark' ? 'dark' : 'light';
+  saveDesktopPrefs({ themeMode: clean });
+  nativeTheme.themeSource = clean;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.setBackgroundColor(clean === 'dark' ? '#0A0A0A' : '#F4F6FA');
+    } catch {}
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('kairo:getDesktopPrefs', () => ({
+  themeMode: desktopPrefs.themeMode,
+  closeToTray: desktopPrefs.closeToTray,
+  openAtLogin: desktopPrefs.openAtLogin,
+}));
+
+ipcMain.handle('kairo:setDesktopPrefs', (_event, patch) => {
+  const next = {};
+  if (typeof patch?.closeToTray === 'boolean') next.closeToTray = patch.closeToTray;
+  if (typeof patch?.openAtLogin === 'boolean') {
+    next.openAtLogin = patch.openAtLogin;
+    try {
+      app.setLoginItemSettings({
+        openAtLogin: patch.openAtLogin,
+        openAsHidden: true,
+      });
+    } catch {
+      // ignore on unsupported platforms or dev mode
+    }
+  }
+  saveDesktopPrefs(next);
+  return {
+    themeMode: desktopPrefs.themeMode,
+    closeToTray: desktopPrefs.closeToTray,
+    openAtLogin: desktopPrefs.openAtLogin,
+  };
+});
+
+ipcMain.handle('kairo:setBadgeCount', (_event, count) => {
+  const n = Math.max(0, Math.min(999, Math.floor(Number(count) || 0)));
+  try {
+    if (typeof app.setBadgeCount === 'function') {
+      app.setBadgeCount(n);
+    }
+  } catch {
+    // ignore
   }
 });
 
@@ -1146,7 +1374,9 @@ ipcMain.handle('kairo:translateTexts', async (_event, texts) => {
 });
 
 app.whenReady().then(async () => {
+  if (!gotInstanceLock) return;
   app.setName('KairoPro');
+  loadDesktopPrefs();
   loadSavedFeedUrl();
   buildNativeMenu();
   configureSessionSecurity();

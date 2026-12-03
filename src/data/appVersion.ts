@@ -1,5 +1,5 @@
 export const APP_NAME = 'KairoPro';
-export const APP_VERSION = '1.0.23';
+export const APP_VERSION = '1.0.24';
 export const APP_COPYRIGHT = '© Mr.KAJORN';
 export const DEFAULT_GITHUB_REPO = 'mrkajorn/kairopro-releases';
 export const DEFAULT_RELEASE_FEED_URL = `https://raw.githubusercontent.com/${DEFAULT_GITHUB_REPO}/main/public/version.json`;
@@ -52,6 +52,21 @@ export interface KairoDesktopBridge {
   setFeedUrl: (url: string) => Promise<{ ok: boolean; message?: string }>;
   translateTexts?: (texts: string[]) => Promise<string[]>;
   updateTrayTicker?: (text: string) => Promise<void>;
+  setTheme?: (mode: 'light' | 'dark') => Promise<{ ok: boolean }>;
+  getDesktopPrefs?: () => Promise<{
+    themeMode: 'light' | 'dark';
+    closeToTray: boolean;
+    openAtLogin: boolean;
+  }>;
+  setDesktopPrefs?: (patch: {
+    closeToTray?: boolean;
+    openAtLogin?: boolean;
+  }) => Promise<{
+    themeMode: 'light' | 'dark';
+    closeToTray: boolean;
+    openAtLogin: boolean;
+  }>;
+  setBadgeCount?: (count: number) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
   onUpdateStatus: (cb: (status: DesktopUpdateStatus) => void) => () => void;
 }

@@ -36,6 +36,7 @@ interface AlertCenterDrawerProps {
   onToggleAlert: (id: string) => void;
   onToggleAutoWatchlist: () => void;
   onToggleSound: () => void;
+  onSendTestAlert?: () => void;
   onNavigateTarget: (targetType: 'ASSET' | 'FX', targetId: string) => void;
 }
 
@@ -51,6 +52,7 @@ export const AlertCenterDrawer: React.FC<AlertCenterDrawerProps> = ({
   onToggleAlert,
   onToggleAutoWatchlist,
   onToggleSound,
+  onSendTestAlert,
   onNavigateTarget,
 }) => {
   const [tab, setTab] = useState<'INBOX' | 'RULES'>('INBOX');
@@ -137,19 +139,36 @@ export const AlertCenterDrawer: React.FC<AlertCenterDrawerProps> = ({
             <span>เตือนอัตโนมัติเมื่อ ★ รายการโปรด เข้าโซนซื้อ</span>
           </label>
 
-          {browserPerm === 'default' && (
-            <button
-              onClick={requestBrowserPush}
-              className="px-3 py-1 rounded-full bg-[#111111] text-white font-bold text-[11px] cursor-pointer"
-            >
-              เปิดแจ้งเตือนบนคอม/มือถือ
-            </button>
-          )}
-          {browserPerm === 'granted' && (
-            <span className="text-[11px] font-bold text-[#009939]">
-              ● เปิดแจ้งเตือนเบราว์เซอร์แล้ว
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {onSendTestAlert && (
+              <button
+                type="button"
+                onClick={onSendTestAlert}
+                className="px-2.5 py-1 rounded-full bg-white hover:bg-[#EAEFF5] border border-[#DCE3EC] text-[11px] font-extrabold text-[#111111] transition cursor-pointer"
+              >
+                ทดสอบแจ้งเตือน & เสียง
+              </button>
+            )}
+            {browserPerm === 'default' && (
+              <button
+                type="button"
+                onClick={requestBrowserPush}
+                className="px-3 py-1 rounded-full bg-[#111111] text-white font-bold text-[11px] cursor-pointer"
+              >
+                เปิดแจ้งเตือนบนคอม/มือถือ
+              </button>
+            )}
+            {browserPerm === 'granted' && (
+              <span className="text-[11px] font-bold text-[#009939]">
+                ● เปิดแจ้งเตือนแล้ว
+              </span>
+            )}
+            {browserPerm === 'denied' && (
+              <span className="text-[11px] font-bold text-[#E11D48]">
+                ถูกบล็อกแจ้งเตือนในเบราว์เซอร์
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Tabs */}

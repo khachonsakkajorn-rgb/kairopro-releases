@@ -71,6 +71,20 @@ html.dark {
     outline: none;
   }
 
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #00B843;
+    outline-offset: 2px;
+  }
+
+  /* Crisp touch & momentum scroll feel */
+  .overscroll-contain {
+    -webkit-overflow-scrolling: touch;
+  }
+
   /* Smooth global surface transitions for theme toggle & micro-interactions */
   body,
   header,

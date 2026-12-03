@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  CandlestickChart,
+  Activity,
   Flag,
   Loader2,
   Lock,
@@ -9,6 +9,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  TrendingDown,
   TrendingUp,
 } from 'lucide-react';
 import { RawCandle, Timeframe, TimeframeTradePlan, UniverseAssetItem } from '../types';
@@ -18,7 +19,6 @@ import { formatAssetPrice, formatPercent, getAssetPriceDecimals } from '../utils
 
 import {
   AreaSeries,
-  CandlestickSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
@@ -26,7 +26,6 @@ import {
   LineStyle,
   createChart,
   createSeriesMarkers,
-  type CandlestickData,
   type HistogramData,
   type IChartApi,
   type IPriceLine,
@@ -121,10 +120,10 @@ function formatThaiTimestamp(tSec: number, isIntraday: boolean): string {
 }
 
 /**
- * Clean translucent Yellow Entry Zone painted behind candlesticks at 60fps.
+ * Clean translucent Yellow Entry Zone painted behind real-time area curve at 60fps.
  */
 class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
-  private _series: ISeriesApi<'Candlestick' | 'Area'> | null = null;
+  private _series: ISeriesApi<'Area'> | null = null;
   private _lowPrice: number;
   private _highPrice: number;
   private _isDark: boolean;
@@ -138,7 +137,7 @@ class EntryZoneBandPrimitive implements ISeriesPrimitive<Time> {
   }
 
   attached(param: SeriesAttachedParameter<Time>) {
-    this._series = param.series as ISeriesApi<'Candlestick' | 'Area'>;
+    this._series = param.series as ISeriesApi<'Area'>;
   }
 
   detached() {
@@ -350,7 +349,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const toolsPopoverRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const mainSeriesRef = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Area'> | null>(null);
+  const mainSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
   const volSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const ema20SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
@@ -365,7 +364,6 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const lastMetaRef = useRef<{
     assetId: string;
     timeframe: Timeframe;
-    chartType: 'CANDLE' | 'LINE';
     count: number;
     firstTime: number;
     lastTime: number;
@@ -388,8 +386,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     onLoadMore: onLoadMoreHistory,
   };
 
-  // Clean, calm defaults: Real Candlesticks + subtle Volume + Yellow AI Plan (EMA/BB/Magic 1 tap away!)
-  const [chartType, setChartType] = useState<'CANDLE' | 'LINE'>('CANDLE');
+  // Clean, calm defaults: Real-Time Smooth Area Curve + subtle Volume + Yellow AI Plan (EMA/BB/Magic 1 tap away!)
   const [showEMA, setShowEMA] = useState<boolean>(false);
   const [showBB, setShowBB] = useState<boolean>(false);
   const [showVolume, setShowVolume] = useState<boolean>(true);
@@ -681,7 +678,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     });
   }, [isDark, isIntraday, showVolume, prepared.hasVolume]);
 
-  // 3) Create series cleanly when switching Candlestick <-> Line
+    // 3) Create smooth real-time Area curve & indicator series cleanly
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -711,27 +708,20 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
 
     const minMove = Number((1 / Math.pow(10, decimals)).toFixed(decimals));
     const priceFormat = { type: 'price' as const, precision: decimals, minMove };
+    const up = prepared.periodChangePct >= 0;
 
-    if (chartType === 'CANDLE') {
-      mainSeriesRef.current = chart.addSeries(CandlestickSeries, {
-        upColor: '#00C853',
-        downColor: '#F43F5E',
-        borderUpColor: '#00C853',
-        borderDownColor: '#F43F5E',
-        wickUpColor: '#00C853',
-        wickDownColor: '#F43F5E',
-        priceFormat,
-      });
-    } else {
-      const up = prepared.periodChangePct >= 0;
-      mainSeriesRef.current = chart.addSeries(AreaSeries, {
-        lineColor: up ? '#00C853' : '#F43F5E',
-        topColor: up ? 'rgba(0, 200, 83, 0.22)' : 'rgba(244, 63, 94, 0.22)',
-        bottomColor: up ? 'rgba(0, 200, 83, 0.01)' : 'rgba(244, 63, 94, 0.01)',
-        lineWidth: 2,
-        priceFormat,
-      });
-    }
+    mainSeriesRef.current = chart.addSeries(AreaSeries, {
+      lineColor: up ? '#00C853' : '#F43F5E',
+      topColor: up ? 'rgba(0, 200, 83, 0.24)' : 'rgba(244, 63, 94, 0.24)',
+      bottomColor: up ? 'rgba(0, 200, 83, 0.01)' : 'rgba(244, 63, 94, 0.01)',
+      lineWidth: 2,
+      crosshairMarkerVisible: true,
+      crosshairMarkerRadius: 5,
+      crosshairMarkerBorderWidth: 2,
+      crosshairMarkerBorderColor: isDark ? '#141416' : '#FFFFFF',
+      crosshairMarkerBackgroundColor: up ? '#00C853' : '#F43F5E',
+      priceFormat,
+    });
 
     volSeriesRef.current = chart.addSeries(HistogramSeries, {
       priceFormat: { type: 'volume' },
@@ -801,7 +791,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     if (mainSeriesRef.current) {
       markersPluginRef.current = createSeriesMarkers(mainSeriesRef.current, []);
     }
-  }, [chartType, decimals]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [decimals]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 4) Sync OHLCV data (live tick `.update()`, zero-jump left prepend, or initial fit)
   useEffect(() => {
@@ -831,8 +821,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     const isSameView =
       prev !== null &&
       prev.assetId === asset.id &&
-      prev.timeframe === timeframe &&
-      prev.chartType === chartType;
+      prev.timeframe === timeframe;
 
     if (
       isSameView &&
@@ -840,20 +829,10 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
       prev.firstTime === firstT &&
       prev.lastTime === lastBar.time
     ) {
-      if (chartType === 'CANDLE') {
-        (main as ISeriesApi<'Candlestick'>).update({
-          time: lastBar.time as UTCTimestamp,
-          open: lastBar.open,
-          high: lastBar.high,
-          low: lastBar.low,
-          close: lastBar.close,
-        });
-      } else {
-        (main as ISeriesApi<'Area'>).update({
-          time: lastBar.time as UTCTimestamp,
-          value: lastBar.close,
-        });
-      }
+      main.update({
+        time: lastBar.time as UTCTimestamp,
+        value: lastBar.close,
+      });
       if (showVolume && prepared.hasVolume && volSeriesRef.current) {
         volSeriesRef.current.update({
           time: lastBar.time as UTCTimestamp,
@@ -874,34 +853,24 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     lastMetaRef.current = {
       assetId: asset.id,
       timeframe,
-      chartType,
       count: bars.length,
       firstTime: firstT,
       lastTime: lastBar.time,
     };
 
-    if (chartType === 'CANDLE') {
-      const candleData: CandlestickData<Time>[] = bars.map((b) => ({
-        time: b.time as UTCTimestamp,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-      }));
-      (main as ISeriesApi<'Candlestick'>).setData(candleData);
-    } else {
-      const up = prepared.periodChangePct >= 0;
-      (main as ISeriesApi<'Area'>).applyOptions({
-        lineColor: up ? '#00C853' : '#F43F5E',
-        topColor: up ? 'rgba(0, 200, 83, 0.22)' : 'rgba(244, 63, 94, 0.22)',
-        bottomColor: up ? 'rgba(0, 200, 83, 0.01)' : 'rgba(244, 63, 94, 0.01)',
-      });
-      const areaData: LineData<Time>[] = bars.map((b) => ({
-        time: b.time as UTCTimestamp,
-        value: b.close,
-      }));
-      (main as ISeriesApi<'Area'>).setData(areaData);
-    }
+    const up = prepared.periodChangePct >= 0;
+    main.applyOptions({
+      lineColor: up ? '#00C853' : '#F43F5E',
+      topColor: up ? 'rgba(0, 200, 83, 0.24)' : 'rgba(244, 63, 94, 0.24)',
+      bottomColor: up ? 'rgba(0, 200, 83, 0.01)' : 'rgba(244, 63, 94, 0.01)',
+      crosshairMarkerBorderColor: isDark ? '#141416' : '#FFFFFF',
+      crosshairMarkerBackgroundColor: up ? '#00C853' : '#F43F5E',
+    });
+    const areaData: LineData<Time>[] = bars.map((b) => ({
+      time: b.time as UTCTimestamp,
+      value: b.close,
+    }));
+    main.setData(areaData);
 
     if (volSeriesRef.current) {
       if (showVolume && prepared.hasVolume) {
@@ -937,7 +906,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     } else {
       chart.timeScale().fitContent();
     }
-  }, [prepared, asset.id, timeframe, chartType, showVolume, showEMA, showBB]);
+  }, [prepared, asset.id, timeframe, showVolume, showEMA, showBB]);
 
   // 5) Toggle indicators without resetting viewport
   useEffect(() => {
@@ -1075,7 +1044,6 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     showPlanOverlay,
     activePlan,
     isDark,
-    chartType,
     prepared.visibleBars.length,
   ]);
 
@@ -1095,41 +1063,34 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   };
 
   const activeExtraCount = (showEMA ? 1 : 0) + (showBB ? 1 : 0);
-  const hoverChgPct =
-    hoveredCandle && hoveredCandle.open > 0
-      ? ((hoveredCandle.close - hoveredCandle.open) / hoveredCandle.open) * 100
+  const firstVisibleClose = prepared.visibleBars[0]?.close ?? 0;
+  const hoverChgFromPeriodPct =
+    hoveredCandle && firstVisibleClose > 0
+      ? ((hoveredCandle.close - firstVisibleClose) / firstVisibleClose) * 100
       : 0;
 
   return (
     <div className="space-y-3 select-none">
-      {/* Row 1: Calm, Minimal Control Bar (Only 3 clear controls!) */}
+      {/* Row 1: Calm, Minimal Control Bar — Real-Time Curve Pill + AI Plan/Magic/Tools */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        {/* Candle / Line Toggle */}
-        <div className="inline-flex items-center rounded-xl bg-[#F4F6FA] p-0.5 border border-[#E2E8F0]">
-          <button
-            type="button"
-            onClick={() => setChartType('CANDLE')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
-              chartType === 'CANDLE'
-                ? 'bg-[#111111] text-white shadow-xs'
-                : 'text-[#64748B] hover:text-[#111111]'
+        <div className="inline-flex items-center gap-2 rounded-xl bg-[#F4F6FA] px-3 py-1.5 border border-[#E2E8F0]">
+          {prepared.periodChangePct >= 0 ? (
+            <TrendingUp className="w-3.5 h-3.5 text-[#00A83E]" />
+          ) : (
+            <TrendingDown className="w-3.5 h-3.5 text-[#E11D48]" />
+          )}
+          <span className="text-xs font-extrabold text-[#111111]">
+            กราฟราคาเรียลไทม์ ({timeframe})
+          </span>
+          <span
+            className={`text-[11px] font-black tabular-nums px-1.5 py-0.5 rounded-md ${
+              prepared.periodChangePct >= 0
+                ? 'bg-[#EEFCF3] text-[#00A83E]'
+                : 'bg-[#FFF1F3] text-[#E11D48]'
             }`}
           >
-            <CandlestickChart className="w-3.5 h-3.5" />
-            <span>แท่งเทียน</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setChartType('LINE')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
-              chartType === 'LINE'
-                ? 'bg-[#111111] text-white shadow-xs'
-                : 'text-[#64748B] hover:text-[#111111]'
-            }`}
-          >
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>เส้น</span>
-          </button>
+            {formatPercent(prepared.periodChangePct)}
+          </span>
         </div>
 
         {/* Right: AI Plan + Magic + Compact Indicators Popover */}
@@ -1246,7 +1207,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Single Whisper-Quiet Status Line (Swaps smoothly to Thai OHLC when hovering a candle!) */}
+      {/* Row 2: Single Whisper-Quiet Status Line (Swaps smoothly to price point details when hovering!) */}
       <div className="flex items-center justify-between gap-2 min-h-[24px] px-1 text-[11px] tabular-nums">
         {hoveredCandle ? (
           <div className="flex items-center gap-x-3 gap-y-0.5 flex-wrap font-bold text-[#475569]">
@@ -1254,20 +1215,19 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
               {formatThaiTimestamp(hoveredCandle.time, isIntraday)}
             </span>
             <span>
-              เปิด <strong className="text-[#111111]">{formatAssetPrice(hoveredCandle.open, asset)}</strong>
-            </span>
-            <span>
-              สูง <strong className="text-[#00A83E]">{formatAssetPrice(hoveredCandle.high, asset)}</strong>
-            </span>
-            <span>
-              ต่ำ <strong className="text-[#E11D48]">{formatAssetPrice(hoveredCandle.low, asset)}</strong>
-            </span>
-            <span>
-              ปิด{' '}
-              <strong className={hoveredCandle.close >= hoveredCandle.open ? 'text-[#00A83E]' : 'text-[#E11D48]'}>
-                {formatAssetPrice(hoveredCandle.close, asset)} ({formatPercent(hoverChgPct)})
+              ราคา{' '}
+              <strong className="text-[#111111]">
+                {formatAssetPrice(hoveredCandle.close, asset)}
               </strong>
             </span>
+            <span className={hoverChgFromPeriodPct >= 0 ? 'text-[#00A83E]' : 'text-[#E11D48]'}>
+              {formatPercent(hoverChgFromPeriodPct)} จากต้นช่วง
+            </span>
+            {hoveredCandle.volume > 0 && (
+              <span className="text-[#94A3B8]">
+                ปริมาณ {hoveredCandle.volume.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+              </span>
+            )}
           </div>
         ) : lockedPlanRecord && activePlan ? (
           <div className="flex items-center gap-2 flex-wrap min-w-0">
@@ -1345,9 +1305,9 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
 
         {!loading && prepared.visibleBars.length === 0 && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 px-6 text-center bg-white/90 dark:bg-[#141416]/90">
-            <CandlestickChart className="w-7 h-7 text-[#94A3B8]" />
+            <Activity className="w-7 h-7 text-[#94A3B8]" />
             <div className="text-xs font-extrabold text-[#111111]">
-              ยังไม่มีข้อมูลแท่งเทียนสำหรับไทม์เฟรม {timeframe}
+              ยังไม่มีข้อมูลราคาสำหรับไทม์เฟรม {timeframe}
             </div>
             <div className="text-[11px] font-medium text-[#64748B]">
               ลองสลับไปดูไทม์เฟรม 1M, 3M หรือ 1Y แทนครับ
@@ -1356,31 +1316,36 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
         )}
       </div>
 
-      {/* Simple 3-Chip Plain-Thai Plan Summary (Action-Aware & 100% Identical to AI Plan!) */}
+      {/* Simple 3-Chip Plain-Thai Plan Summary (Action-Aware & Responsive on 375px!) */}
       {showPlanOverlay && activePlan && (
         <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-xl bg-[#FFF9EB] border border-[#FDE68A] px-2.5 py-2">
-            <div className="text-[10px] font-bold text-[#B45309]">
+          <div className="rounded-xl bg-[#FFF9EB] border border-[#FDE68A] px-2 py-2 flex flex-col justify-center min-w-0">
+            <div className="text-[10px] font-bold text-[#B45309] truncate">
               {activePlan.action === 'EXIT'
                 ? 'แนวรับเฝ้าระวัง'
                 : activePlan.action === 'WAIT'
                 ? 'โซนรอรับ'
                 : 'โซนเข้าซื้อ'}
             </div>
-            <div className="text-xs font-black text-[#111111] tabular-nums mt-0.5 truncate">
-              {formatAssetPrice(activePlan.entryLow, asset)} – {formatAssetPrice(activePlan.entryHigh, asset)}
+            <div className="text-[11px] sm:text-xs font-black text-[#111111] tabular-nums mt-0.5 leading-tight">
+              <span className="block sm:inline">{formatAssetPrice(activePlan.entryLow, asset)}</span>
+              <span className="hidden sm:inline"> – </span>
+              <span className="block sm:inline text-[10px] sm:text-xs font-bold sm:font-black text-[#92400E] sm:text-[#111111]">
+                <span className="sm:hidden">– </span>
+                {formatAssetPrice(activePlan.entryHigh, asset)}
+              </span>
             </div>
           </div>
-          <div className="rounded-xl bg-[#EEFCF3] border border-[#BBF7D0] px-2.5 py-2">
-            <div className="text-[10px] font-bold text-[#047857]">
+          <div className="rounded-xl bg-[#EEFCF3] border border-[#BBF7D0] px-2 py-2 flex flex-col justify-center min-w-0">
+            <div className="text-[10px] font-bold text-[#047857] truncate">
               {activePlan.action === 'EXIT' ? 'แนวต้านรีบาวด์' : 'เป้าทำกำไร'}
             </div>
             <div className="text-xs font-black text-[#00A83E] tabular-nums mt-0.5 truncate">
               {formatAssetPrice(activePlan.takeProfit1, asset)}
             </div>
           </div>
-          <div className="rounded-xl bg-[#FFF1F3] border border-[#FECDD3] px-2.5 py-2">
-            <div className="text-[10px] font-bold text-[#BE123C]">จุดตัดขาดทุน</div>
+          <div className="rounded-xl bg-[#FFF1F3] border border-[#FECDD3] px-2 py-2 flex flex-col justify-center min-w-0">
+            <div className="text-[10px] font-bold text-[#BE123C] truncate">จุดตัดขาดทุน</div>
             <div className="text-xs font-black text-[#E11D48] tabular-nums mt-0.5 truncate">
               {formatAssetPrice(activePlan.stopLoss, asset)}
             </div>

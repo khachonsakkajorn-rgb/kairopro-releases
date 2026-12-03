@@ -1,13 +1,15 @@
 {
   "appName": "KairoPro",
-  "version": "1.0.23",
-  "releasedAt": "2026-12-03T00:15:00.000Z",
+  "version": "1.0.24",
+  "releasedAt": "2026-12-03T01:33:00.000Z",
   "copyright": "© Mr.KAJORN",
-  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.23",
-  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.23/KairoPro-1.0.23-Windows.exe",
-  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.23/KairoPro-1.0.23-macOS.dmg",
-  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.23/KairoPro-1.0.23-Android.apk",
+  "downloadUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24",
+  "winAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-Windows.exe",
+  "macAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-macOS.dmg",
+  "androidAssetUrl": "https://github.com/mrkajorn/kairopro-releases/releases/download/v1.0.24/KairoPro-1.0.24-Android.apk",
   "notesThai": [
-    "ใหม่! หน้าเตรียมความพร้อมก่อนเข้าโปรแกรม (Startup Readiness Screen): แสดงสถานะการซิงก์ตั้งค่าส่วนตัว, ฐานข้อมูลพอร์ต, เรทเงิน 14 สกุล + นาฬิกาตลาด และสินทรัพย์ 12,690+ รายการแบบเรียลไทม์ พร้อมเข้าสู่หน้าหลักและใช้งานได้ทันที 100% ทันทีที่โหลดเสร็จ (รองรับทั้งธีมขาวและธีมมืด + ปุ่มเข้าใช้ทันทีหากเน็ตช้า)"
+    "โฉมใหม่! หน้าตลาดและหน้าข้อมูลทรัพย์สินแบบ Visual Bento Cockpit: กราฟิกแบบคลิกโต้ตอบได้จริงจากข้อมูลตลาดเรียลไทม์ (มาตรวัดอารมณ์ตลาด, โดนัทสัญญาณ AI, เรดาร์ 4 มิติแบบคลิกเจาะลึก, เกจ RSI และสเกลกรอบราคาจริง)",
+    "กราฟเส้นโค้งเรียบแบบเรียลไทม์ (Area Curve): ลบกราฟแท่งเทียนออกและแทนด้วยกราฟเส้นโค้งจริงที่สมบูรณ์ครบทุกไทม์เฟรม 1D–MAX พร้อมโซนเข้าซื้อสีเหลือง เส้น Magic และตัวชี้วัด EMA/BB/Volume",
+    "อัปเกรดประสบการณ์และเสถียรภาพระดับโปร: Instant Boot Cache, ErrorBoundary + แบนเนอร์เน็ตหลุด, เมนูคลิกขวา + จำขนาดหน้าต่าง Desktop, สกุลเงินพอร์ต NATIVE/THB, โน้ตทรัพย์สิน, สำรองข้อมูล JSON และแยก Code-Splitting ให้เปิดแอปไวขึ้นมาก"
   ]
 }

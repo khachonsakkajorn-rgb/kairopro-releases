@@ -334,12 +334,23 @@ export const RsiGaugeSVG: React.FC<{ rsi: number }> = ({ rsi }) => {
  * Spacious 4-Pillar SVG Diamond Radar Chart for AI Factor Scores.
  * Generous viewBox padding prevents any clipped top/bottom/side labels.
  */
+export type FactorKey = 'technical' | 'momentum' | 'fundamental' | 'sentiment';
+
 export const FourPillarRadarSVG: React.FC<{
   technical: number;
   momentum: number;
   fundamental: number;
   sentiment: number;
-}> = ({ technical, momentum, fundamental, sentiment }) => {
+  selectedFactor?: FactorKey | null;
+  onSelectFactor?: (factor: FactorKey) => void;
+}> = ({
+  technical,
+  momentum,
+  fundamental,
+  sentiment,
+  selectedFactor = null,
+  onSelectFactor,
+}) => {
   const cx = 135;
   const cy = 98;
   const maxR = 64;
@@ -352,8 +363,55 @@ export const FourPillarRadarSVG: React.FC<{
 
   const poly = `${cx},${tY.toFixed(1)} ${mX.toFixed(1)},${cy} ${cx},${fY.toFixed(1)} ${sX.toFixed(1)},${cy}`;
 
+  const vertices: Array<{
+    key: FactorKey;
+    x: number;
+    y: number;
+    labelX: number;
+    labelY: number;
+    anchor: 'middle' | 'start' | 'end';
+    label: string;
+  }> = [
+    {
+      key: 'technical',
+      x: cx,
+      y: tY,
+      labelX: cx,
+      labelY: 20,
+      anchor: 'middle',
+      label: `กราฟ ${technical}`,
+    },
+    {
+      key: 'momentum',
+      x: mX,
+      y: cy,
+      labelX: cx + maxR + 12,
+      labelY: cy + 4,
+      anchor: 'start',
+      label: `แรง ${momentum}`,
+    },
+    {
+      key: 'fundamental',
+      x: cx,
+      y: fY,
+      labelX: cx,
+      labelY: 184,
+      anchor: 'middle',
+      label: `งบ ${fundamental}`,
+    },
+    {
+      key: 'sentiment',
+      x: sX,
+      y: cy,
+      labelX: cx - maxR - 12,
+      labelY: cy + 4,
+      anchor: 'end',
+      label: `ข่าว ${sentiment}`,
+    },
+  ];
+
   return (
-    <svg viewBox="0 0 270 196" className="w-full max-w-[270px] h-auto mx-auto block">
+    <svg viewBox="0 0 270 196" className="w-full max-w-[270px] h-auto mx-auto block select-none">
       {/* Concentric guide diamonds */}
       {[0.33, 0.66, 1].map((k) => {
         const rr = maxR * k;
@@ -381,57 +439,50 @@ export const FourPillarRadarSVG: React.FC<{
         strokeLinejoin="round"
       />
 
-      {/* Vertex Dots */}
-      <circle cx={cx} cy={tY} r="4.5" fill="var(--kairo-svg-accent)" stroke="var(--kairo-svg-stroke-white)" strokeWidth="2" />
-      <circle cx={mX} cy={cy} r="4.5" fill="var(--kairo-svg-accent)" stroke="var(--kairo-svg-stroke-white)" strokeWidth="2" />
-      <circle cx={cx} cy={fY} r="4.5" fill="var(--kairo-svg-accent)" stroke="var(--kairo-svg-stroke-white)" strokeWidth="2" />
-      <circle cx={sX} cy={cy} r="4.5" fill="var(--kairo-svg-accent)" stroke="var(--kairo-svg-stroke-white)" strokeWidth="2" />
-
-      {/* Generous Crisp Axis Labels */}
-      <text
-        x={cx}
-        y="20"
-        textAnchor="middle"
-        fontSize="12"
-        fontWeight="800"
-        fill="var(--kairo-svg-text)"
-        style={{ fontFamily: 'inherit' }}
-      >
-        กราฟ {technical}
-      </text>
-      <text
-        x={cx + maxR + 12}
-        y={cy + 4}
-        textAnchor="start"
-        fontSize="12"
-        fontWeight="800"
-        fill="var(--kairo-svg-text)"
-        style={{ fontFamily: 'inherit' }}
-      >
-        แรง {momentum}
-      </text>
-      <text
-        x={cx}
-        y="184"
-        textAnchor="middle"
-        fontSize="12"
-        fontWeight="800"
-        fill="var(--kairo-svg-text)"
-        style={{ fontFamily: 'inherit' }}
-      >
-        งบ {fundamental}
-      </text>
-      <text
-        x={cx - maxR - 12}
-        y={cy + 4}
-        textAnchor="end"
-        fontSize="12"
-        fontWeight="800"
-        fill="var(--kairo-svg-text)"
-        style={{ fontFamily: 'inherit' }}
-      >
-        ข่าว {sentiment}
-      </text>
+      {/* Interactive Vertices & Crisp Axis Labels */}
+      {vertices.map((v) => {
+        const isSel = selectedFactor === v.key;
+        const interactive = Boolean(onSelectFactor);
+        return (
+          <g
+            key={v.key}
+            onClick={interactive ? () => onSelectFactor?.(v.key) : undefined}
+            className={interactive ? 'cursor-pointer' : undefined}
+          >
+            {isSel && (
+              <circle
+                cx={v.x}
+                cy={v.y}
+                r="9"
+                fill="var(--kairo-svg-accent)"
+                fillOpacity="0.22"
+              />
+            )}
+            <circle
+              cx={v.x}
+              cy={v.y}
+              r={isSel ? 5.5 : 4.5}
+              fill="var(--kairo-svg-accent)"
+              stroke="var(--kairo-svg-stroke-white)"
+              strokeWidth="2"
+            />
+            {interactive && (
+              <circle cx={v.x} cy={v.y} r="14" fill="transparent" />
+            )}
+            <text
+              x={v.labelX}
+              y={v.labelY}
+              textAnchor={v.anchor}
+              fontSize="12"
+              fontWeight={isSel ? '900' : '800'}
+              fill={isSel ? 'var(--kairo-svg-accent)' : 'var(--kairo-svg-text)'}
+              style={{ fontFamily: 'inherit' }}
+            >
+              {v.label}
+            </text>
+          </g>
+        );
+      })}
     </svg>
   );
 };
@@ -600,17 +651,17 @@ export const TechnicalMatrixSVG: React.FC<{
             const halfWidthPct = Math.min(48, Math.max(4, (Math.abs(diffPct) / 25) * 48));
             return (
               <div key={m.label} className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs tabular-nums">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-2 text-xs tabular-nums min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <span
-                      className={`w-2 h-2 rounded-full ${above ? 'bg-[#00C853]' : 'bg-[#EB3B5A]'}`}
+                      className={`w-2 h-2 rounded-full shrink-0 ${above ? 'bg-[#00C853]' : 'bg-[#EB3B5A]'}`}
                     />
-                    <span className="font-bold text-[#1E293B]">{m.label}</span>
-                    <span className="text-[#94A3B8] font-semibold">
+                    <span className="font-bold text-[#1E293B] shrink-0">{m.label}</span>
+                    <span className="text-[#94A3B8] font-semibold truncate">
                       {formatAssetPrice(m.val, asset)}
                     </span>
                   </div>
-                  <span className={`font-black ${above ? 'text-[#009939]' : 'text-[#E11D48]'}`}>
+                  <span className={`font-black shrink-0 ${above ? 'text-[#009939]' : 'text-[#E11D48]'}`}>
                     {above ? '▲ +' : '▼ '}
                     {diffPct.toFixed(1)}%
                   </span>
@@ -688,15 +739,15 @@ export const TechnicalMatrixSVG: React.FC<{
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
-          <div className="rounded-xl bg-[#EEFCF3] border border-[#BBF7D0] px-3 py-2 flex items-center justify-between">
-            <span className="font-bold text-[#008531]">แนวรับ</span>
-            <span className="font-black text-[#111111]">
+          <div className="rounded-xl bg-[#EEFCF3] border border-[#BBF7D0] px-2.5 py-2 flex items-center justify-between gap-1.5 min-w-0">
+            <span className="font-bold text-[#008531] shrink-0">แนวรับ</span>
+            <span className="font-black text-[#111111] truncate">
               {formatAssetPrice(sig.support1, asset)}
             </span>
           </div>
-          <div className="rounded-xl bg-[#FFF1F3] border border-[#FECDD3] px-3 py-2 flex items-center justify-between">
-            <span className="font-bold text-[#BE123C]">แนวต้าน</span>
-            <span className="font-black text-[#111111]">
+          <div className="rounded-xl bg-[#FFF1F3] border border-[#FECDD3] px-2.5 py-2 flex items-center justify-between gap-1.5 min-w-0">
+            <span className="font-bold text-[#BE123C] shrink-0">แนวต้าน</span>
+            <span className="font-black text-[#111111] truncate">
               {formatAssetPrice(sig.resistance1, asset)}
             </span>
           </div>

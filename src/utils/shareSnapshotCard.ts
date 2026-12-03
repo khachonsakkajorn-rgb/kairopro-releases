@@ -108,7 +108,7 @@ export async function generateShareSnapshotBlob(params: {
   ctx.font = `800 18px ${fontBase}`;
   ctx.fillText(chgText, W - 48, 184);
 
-  // 4) Left Card: Real Candlestick Chart (720 x 375)
+  // 4) Left Card: Real-Time Smooth Price Curve (720 x 375)
   const cx = 48;
   const cy = 212;
   const cw = 720;
@@ -132,12 +132,12 @@ export async function generateShareSnapshotBlob(params: {
     let minP = Infinity;
     let maxP = -Infinity;
     for (const b of slice) {
-      if (b.low < minP) minP = b.low;
-      if (b.high > maxP) maxP = b.high;
+      if (b.close < minP) minP = b.close;
+      if (b.close > maxP) maxP = b.close;
     }
     const span = Math.max(1e-9, maxP - minP);
-    minP -= span * 0.08;
-    maxP += span * 0.08;
+    minP -= span * 0.1;
+    maxP += span * 0.1;
     const yOf = (p: number) => cy + padT + ((maxP - p) / (maxP - minP)) * plotH;
 
     // Soft horizontal grid
@@ -175,31 +175,49 @@ export async function generateShareSnapshotBlob(params: {
       }
     }
 
-    // Crisp Candlesticks
-    const slotW = plotW / slice.length;
-    const bodyW = Math.max(3, Math.floor(slotW * 0.66));
-    for (let i = 0; i < slice.length; i++) {
-      const b = slice[i];
-      const bx = Math.round(cx + padL + (i + 0.5) * slotW) + 0.5;
-      const isUp = b.close >= b.open;
-      const col = isUp ? '#00C853' : '#F43F5E';
-      ctx.strokeStyle = col;
-      ctx.fillStyle = col;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(bx, yOf(b.high));
-      ctx.lineTo(bx, yOf(b.low));
-      ctx.stroke();
+    // Smooth Glowing Area Curve
+    const isPeriodUp = slice[slice.length - 1].close >= slice[0].close;
+    const strokeCol = isPeriodUp ? '#00C853' : '#F43F5E';
+    const xOf = (idx: number) => cx + padL + (idx / (slice.length - 1)) * plotW;
 
-      const topY = yOf(Math.max(b.open, b.close));
-      const botY = yOf(Math.min(b.open, b.close));
-      ctx.fillRect(
-        Math.round(bx - bodyW / 2),
-        Math.round(topY),
-        bodyW,
-        Math.max(2, Math.round(botY - topY))
-      );
+    const areaGrad = ctx.createLinearGradient(0, cy + padT, 0, cy + ch - padB);
+    areaGrad.addColorStop(0, isPeriodUp ? 'rgba(0, 200, 83, 0.30)' : 'rgba(244, 63, 94, 0.30)');
+    areaGrad.addColorStop(1, isPeriodUp ? 'rgba(0, 200, 83, 0.01)' : 'rgba(244, 63, 94, 0.01)');
+
+    ctx.beginPath();
+    ctx.moveTo(xOf(0), cy + ch - padB);
+    for (let i = 0; i < slice.length; i++) {
+      ctx.lineTo(xOf(i), yOf(slice[i].close));
     }
+    ctx.lineTo(xOf(slice.length - 1), cy + ch - padB);
+    ctx.closePath();
+    ctx.fillStyle = areaGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < slice.length; i++) {
+      const px = xOf(i);
+      const py = yOf(slice[i].close);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Glowing live endpoint dot
+    const lastX = xOf(slice.length - 1);
+    const lastY = yOf(slice[slice.length - 1].close);
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 6, 0, Math.PI * 2);
+    ctx.fillStyle = isPeriodUp ? 'rgba(93, 245, 145, 0.32)' : 'rgba(251, 113, 133, 0.32)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = isPeriodUp ? '#5DF591' : '#FB7185';
+    ctx.fill();
   }
 
   // 5) Right Card: Unified AI Trade Plan Summary (364 x 375)

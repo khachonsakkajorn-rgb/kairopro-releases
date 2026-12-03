@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   TrendingUp,
@@ -16,9 +16,11 @@ import {
   Moon,
   SlidersHorizontal,
   Settings,
+  ArrowUp,
+  WifiOff,
 } from 'lucide-react';
 import { DEFAULT_USD_THB_RATE } from './data/stocks';
-import { APP_VERSION } from './data/appVersion';
+import { APP_VERSION, DEFAULT_RELEASE_FEED_URL, compareSemver } from './data/appVersion';
 import {
   AlertConditionType,
   AlertNotificationItem,
@@ -40,24 +42,46 @@ import {
 import { FX_CURRENCY_METAS, analyzeFXTiming } from './utils/technicalAnalysis';
 import { computePortfolioSummary } from './utils/portfolioEngine';
 import { AssetLogoAvatar, SignalScannerView } from './components/SignalScannerView';
-import { FXTimingView } from './components/FXTimingView';
-import { PortfolioView } from './components/PortfolioView';
-import { ToolsView } from './components/ToolsView';
-import { StockDetailSheet } from './components/StockDetailSheet';
 import {
   AlertCenterDrawer,
   CreateAssetAlertModal,
   CreateFXAlertModal,
 } from './components/AlertCenterModal';
 import { AppUpdateModal } from './components/AppUpdateModal';
-import { AppSettingsModal } from './components/AppSettingsModal';
-import { CommandPaletteModal } from './components/CommandPaletteModal';
 import {
   StartupSplashScreen,
   type StartupChecklistState,
 } from './components/StartupSplashScreen';
 import { formatAssetPrice, formatAssetSymbol, formatPercent } from './utils/format';
 import { apiFetch } from './engine/apiFetch';
+import { loadBootSnapshot, saveBootSnapshot } from './engine/bootCacheStore';
+import { triggerSoftHaptic } from './utils/haptics';
+
+const preloadFXView = () => import('./components/FXTimingView');
+const preloadPortfolioView = () => import('./components/PortfolioView');
+const preloadToolsView = () => import('./components/ToolsView');
+const preloadStockDetail = () => import('./components/StockDetailSheet');
+const preloadSettingsModal = () => import('./components/AppSettingsModal');
+const preloadCommandPalette = () => import('./components/CommandPaletteModal');
+
+const FXTimingView = React.lazy(() =>
+  preloadFXView().then((m) => ({ default: m.FXTimingView }))
+);
+const PortfolioView = React.lazy(() =>
+  preloadPortfolioView().then((m) => ({ default: m.PortfolioView }))
+);
+const ToolsView = React.lazy(() =>
+  preloadToolsView().then((m) => ({ default: m.ToolsView }))
+);
+const StockDetailSheet = React.lazy(() =>
+  preloadStockDetail().then((m) => ({ default: m.StockDetailSheet }))
+);
+const AppSettingsModal = React.lazy(() =>
+  preloadSettingsModal().then((m) => ({ default: m.AppSettingsModal }))
+);
+const CommandPaletteModal = React.lazy(() =>
+  preloadCommandPalette().then((m) => ({ default: m.CommandPaletteModal }))
+);
 import {
   type AppRuntimeSettings,
   type RecentAssetEntry,
@@ -142,6 +166,7 @@ export const App: React.FC = () => {
     if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0A0A0A' : '#F4F6FA');
     const metaApple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
     if (metaApple) metaApple.setAttribute('content', isDark ? 'black-translucent' : 'default');
+    window.kairoDesktop?.setTheme?.(themeMode).catch(() => {});
   }, [themeMode]);
 
   // Universe Query Filters
@@ -210,6 +235,10 @@ export const App: React.FC = () => {
   const [assetAlertModal, setAssetAlertModal] = useState<UniverseAssetItem | null>(null);
   const [fxAlertModal, setFxAlertModal] = useState<FXTimingAnalysis | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [showBackToTop, setShowBackToTop] = useState<boolean>(false);
 
   useEffect(() => {
     applyAppSettingsToDocument(appSettings);
@@ -388,12 +417,41 @@ export const App: React.FC = () => {
   }, [toast]);
 
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const savedScannerScrollRef = useRef<number>(0);
 
-  // Scroll native app viewport to top when switching asset or tab
+  // Restore scanner scroll position when returning from asset detail, otherwise scroll top
   useEffect(() => {
-    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (selectedAsset) {
+      mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } else if (activeTab === 'STOCKS') {
+      const target = savedScannerScrollRef.current;
+      requestAnimationFrame(() => {
+        mainScrollRef.current?.scrollTo({ top: target, behavior: 'auto' });
+      });
+    } else {
+      mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
   }, [selectedAsset?.id, activeTab]);
+
+  // Monitor browser/device online status & auto-resync when back online
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      setToast('เชื่อมต่ออินเทอร์เน็ตแล้ว กำลังซิงก์ราคาสด...');
+      void fetchUniverse(true);
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist selected asset in URL hash so refresh & browser Back button work naturally
   useEffect(() => {
@@ -419,6 +477,9 @@ export const App: React.FC = () => {
   }, []);
 
   const selectAssetAndSyncHash = useCallback((asset: UniverseAssetItem | null) => {
+    if (asset && !selectedAssetRef.current && activeTabRef.current === 'STOCKS') {
+      savedScannerScrollRef.current = mainScrollRef.current?.scrollTop || 0;
+    }
     setSelectedAsset(asset);
     if (asset) {
       setRecentAssets(recordRecentAsset(asset));
@@ -525,7 +586,7 @@ export const App: React.FC = () => {
               message: `ราคาล่าสุด ${formatAssetPrice(a.price, a)} • ${a.signal.headline}`,
               timestamp: new Date().toISOString(),
               read: false,
-              targetType: 'ASSET',
+              targetType: 'ASSET' as const,
               targetId: a.id,
             });
           }
@@ -691,6 +752,29 @@ export const App: React.FC = () => {
 
         // Evaluate real-time alerts
         evaluateAlerts(json.trackedItems || {}, activeFxMap);
+
+        // Save lightweight default scanner snapshot for instant Cache-First Boot next launch
+        if (
+          !debouncedQuery &&
+          categoryFilter === 'ALL' &&
+          trendingFilter === 'NONE' &&
+          sectorFilter === 'ALL' &&
+          signalFilter === 'ALL' &&
+          page === 1 &&
+          nextItems.length > 0
+        ) {
+          void saveBootSnapshot({
+            savedAt: Date.now(),
+            items: nextItems,
+            clocks: json.clocks || [],
+            marketPulse: json.marketPulse || [],
+            counts: json.counts || { entry: 0, wait: 0, exit: 0 },
+            categoryTotals: json.categoryTotals || {},
+            filteredTotal: json.filteredTotal || 0,
+            hasMore: Boolean(json.hasMore),
+            usdThbRate: activeFxMap.USD?.currentRate || DEFAULT_USD_THB_RATE,
+          });
+        }
 
         setStartupChecks((s) =>
           s.fxReady && s.universeReady
@@ -1048,6 +1132,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleToggleWatchlist = (assetId: string) => {
+    triggerSoftHaptic();
     updatePrefs((prev) => {
       const exists = prev.watchlist.includes(assetId);
       return {
@@ -1067,6 +1152,76 @@ export const App: React.FC = () => {
       return { ...prev, costNotes: next };
     });
     setToast(cost ? 'บันทึกต้นทุนเรียบร้อย' : 'ลบต้นทุนแล้ว');
+  };
+
+  const handleSaveAssetMemo = (assetId: string, memo: string | null) => {
+    updatePrefs((prev) => {
+      const next = { ...(prev.assetMemos || {}) };
+      if (!memo) delete next[assetId];
+      else next[assetId] = memo;
+      return { ...prev, assetMemos: next };
+    });
+    setToast(memo ? 'บันทึกโน้ตส่วนตัวเรียบร้อย' : 'ลบโน้ตแล้ว');
+  };
+
+  const handleQuickStarIds = (ids: string[]) => {
+    updatePrefs((prev) => ({
+      ...prev,
+      watchlist: Array.from(new Set([...ids, ...prev.watchlist])),
+    }));
+    setToast(`เพิ่ม ${ids.length} สินทรัพย์ยอดนิยมเข้ารายการโปรดแล้ว!`);
+  };
+
+  const handleClearAllFilters = () => {
+    setQuery('');
+    setDebouncedQuery('');
+    setCategoryFilter('ALL');
+    setSignalFilter('ALL');
+    setTrendingFilter('NONE');
+    setSectorFilter('ALL');
+    setOpenOnly(false);
+    setActivePreset(null);
+    setSortBy('POPULAR');
+    setPage(1);
+  };
+
+  const handleSendTestAlert = () => {
+    const title = '🔔 ทดสอบแจ้งเตือน KairoPro สำเร็จ!';
+    const body = 'ระบบแจ้งเตือนราคาและเสียงเตือนทำงานได้ปกติบนอุปกรณ์นี้';
+    setToast(title);
+    if (appSettingsRef.current.soundEnabled) playGentleAlertChime();
+    if (typeof Notification !== 'undefined') {
+      if (Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body });
+        } catch {}
+      } else if (Notification.permission === 'default') {
+        Notification.requestPermission()
+          .then((perm) => {
+            if (perm === 'granted') {
+              try {
+                new Notification(title, { body });
+              } catch {}
+            }
+          })
+          .catch(() => {});
+      }
+    }
+    updatePrefs((curr) => ({
+      ...curr,
+      notifications: [
+        {
+          id: `notif-test-${Date.now()}`,
+          title,
+          message: body,
+          timestamp: new Date().toISOString(),
+          read: false,
+          targetType: 'ASSET' as const,
+          targetId: 'NASDAQ:NVDA',
+        },
+        ...curr.notifications,
+      ].slice(0, 50),
+    }));
   };
 
   const handleAddTrade = async (tradeData: Omit<PortfolioTrade, 'id' | 'createdAt'>) => {
@@ -1212,6 +1367,79 @@ export const App: React.FC = () => {
     (x) => x?.verdict === 'EXCHANGE_NOW'
   ).length;
 
+  // Hydrate instant Cache-First Boot Snapshot from IndexedDB while fresh network feed runs
+  useEffect(() => {
+    let active = true;
+    loadBootSnapshot()
+      .then((snap) => {
+        if (!active || !snap) return;
+        setItems((prev) => (prev.length === 0 ? snap.items : prev));
+        setClocks((prev) => (prev.length === 0 ? snap.clocks : prev));
+        setMarketPulse((prev) => (prev.length === 0 ? snap.marketPulse : prev));
+        setCounts((prev) => (prev.entry + prev.wait + prev.exit === 0 ? snap.counts : prev));
+        setCategoryTotals((prev) =>
+          Object.keys(prev).length === 0 ? snap.categoryTotals : prev
+        );
+        setFilteredTotal((prev) => (prev === 0 ? snap.filteredTotal : prev));
+        setHasMore((prev) => (prev ? prev : snap.hasMore));
+        if (snap.usdThbRate > 20) setUsdThbRate((prev) => prev || snap.usdThbRate);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Dynamic Window / Tab Title & Native Dock/Taskbar Badge Count
+  useEffect(() => {
+    if (selectedAsset && selectedAsset.price > 0) {
+      const sym = formatAssetSymbol(selectedAsset.symbol, selectedAsset.category);
+      const px = formatAssetPrice(selectedAsset.price, selectedAsset);
+      const sign = selectedAsset.changePercent >= 0 ? '+' : '';
+      document.title = `${sym} ${px} (${sign}${selectedAsset.changePercent.toFixed(2)}%) — KairoPro`;
+    } else if (unreadCount > 0) {
+      document.title = `(${unreadCount}) KairoPro — © Mr.KAJORN`;
+    } else {
+      document.title = 'KairoPro — วิเคราะห์หุ้น ทอง ฟอเร็กซ์ & พอร์ตเรียลไทม์ © Mr.KAJORN';
+    }
+    window.kairoDesktop?.setBadgeCount?.(unreadCount).catch(() => {});
+  }, [
+    selectedAsset?.id,
+    selectedAsset?.price,
+    selectedAsset?.changePercent,
+    unreadCount,
+  ]);
+
+  // Silent Background Update Check Badge (Desktop IPC status + Web/Mobile feed check)
+  useEffect(() => {
+    const unsub = window.kairoDesktop?.onUpdateStatus?.((st) => {
+      if (st.state === 'available' || st.state === 'downloaded') setHasAppUpdate(true);
+      else if (st.state === 'not-available') setHasAppUpdate(false);
+    });
+    const timer = setTimeout(() => {
+      if (window.kairoDesktop?.isDesktop) return;
+      const custom = (() => {
+        try {
+          return localStorage.getItem('kairopro_update_feed_url_v1') || DEFAULT_RELEASE_FEED_URL;
+        } catch {
+          return DEFAULT_RELEASE_FEED_URL;
+        }
+      })();
+      fetch(`${custom}${custom.includes('?') ? '&' : '?'}t=${Date.now()}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (j?.version && compareSemver(String(j.version), APP_VERSION) > 0) {
+            setHasAppUpdate(true);
+          }
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => {
+      if (unsub) unsub();
+      clearTimeout(timer);
+    };
+  }, []);
+
   // Live Portfolio Summary & exact matching holding for the currently opened asset
   const portfolioSummary = useMemo(
     () => computePortfolioSummary(trades, liveAssetMap, usdThbRate),
@@ -1233,6 +1461,7 @@ export const App: React.FC = () => {
   const [quickResults, setQuickResults] = useState<UniverseAssetItem[]>([]);
   const [searchingQuick, setSearchingQuick] = useState<boolean>(false);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const filterBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1251,9 +1480,67 @@ export const App: React.FC = () => {
         setSearchOpen(false);
         return;
       }
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
       if (e.key === 'Escape') {
-        setSearchOpen(false);
-        setShowFilterDrawer(false);
+        if (searchOpen || showFilterDrawer) {
+          setSearchOpen(false);
+          setShowFilterDrawer(false);
+          return;
+        }
+        if (showCommandPalette) {
+          setShowCommandPalette(false);
+          return;
+        }
+        if (showSettingsModal) {
+          setShowSettingsModal(false);
+          return;
+        }
+        if (showUpdateModal) {
+          setShowUpdateModal(false);
+          return;
+        }
+        if (showAlertCenter) {
+          setShowAlertCenter(false);
+          return;
+        }
+        if (assetAlertModal) {
+          setAssetAlertModal(null);
+          return;
+        }
+        if (fxAlertModal) {
+          setFxAlertModal(null);
+          return;
+        }
+        if (selectedAssetRef.current) {
+          selectAssetAndSyncHash(null);
+        }
+        return;
+      }
+
+      if (
+        !isTyping &&
+        !showCommandPalette &&
+        !showSettingsModal &&
+        !showUpdateModal &&
+        !showAlertCenter
+      ) {
+        if (e.key === '/') {
+          e.preventDefault();
+          requestAnimationFrame(() => {
+            searchInputRef.current?.focus();
+            setSearchOpen(true);
+          });
+        } else if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          void fetchUniverse(true);
+        }
       }
     };
     document.addEventListener('mousedown', onDocDown);
@@ -1262,7 +1549,18 @@ export const App: React.FC = () => {
       document.removeEventListener('mousedown', onDocDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, []);
+  }, [
+    searchOpen,
+    showFilterDrawer,
+    showCommandPalette,
+    showSettingsModal,
+    showUpdateModal,
+    showAlertCenter,
+    assetAlertModal,
+    fxAlertModal,
+    selectAssetAndSyncHash,
+    fetchUniverse,
+  ]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -1370,15 +1668,20 @@ export const App: React.FC = () => {
           new Set([...(data.watchlist || []), ...prev.watchlist])
         );
         const mergedCosts = { ...prev.costNotes, ...(data.costNotes || {}) };
+        const mergedMemos = { ...(prev.assetMemos || {}), ...(data.assetMemos || {}) };
         const existingAlertIds = new Set(prev.alerts.map((a) => a.id));
         const newAlerts = (data.alerts || []).filter((a) => !existingAlertIds.has(a.id));
         return {
           ...prev,
           watchlist: mergedWatchlist,
           costNotes: mergedCosts,
+          assetMemos: mergedMemos,
           alerts: [...newAlerts, ...prev.alerts],
         };
       });
+      if (data.settings) {
+        setAppSettings((prev) => ({ ...prev, ...data.settings }));
+      }
 
       if (Array.isArray(data.trades) && data.trades.length > 0) {
         const existingSig = new Set(
@@ -1508,6 +1811,7 @@ export const App: React.FC = () => {
           <div ref={searchBoxRef} className="relative flex-1 min-w-0 max-w-xl">
             <Search className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               value={query}
               onFocus={() => setSearchOpen(true)}
@@ -1979,9 +2283,29 @@ export const App: React.FC = () => {
         )}
       </AnimatePresence>
 
+      {/* Offline / Reconnect Status Strip */}
+      <AnimatePresence>
+        {!isOnline && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            className="shrink-0 bg-[#FFF9EB] border-b border-[#FDE68A] px-4 py-1.5 flex items-center justify-center gap-2 text-xs font-extrabold text-[#92400E]"
+          >
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>ไม่มีสัญญาณอินเทอร์เน็ต — กำลังแสดงข้อมูลล่าสุดบนเครื่อง (เมื่อต่อเน็ตจะซิงก์ให้อัตโนมัติ)</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* NATIVE INTERNAL SCROLL CANVAS (STRICT OVERFLOW-X-HIDDEN FOR ALL DEVICES) */}
       <div
         ref={mainScrollRef}
+        onScroll={(e) => {
+          const top = (e.currentTarget as HTMLDivElement).scrollTop;
+          if (top > 460 && !showBackToTop) setShowBackToTop(true);
+          else if (top <= 460 && showBackToTop) setShowBackToTop(false);
+        }}
         className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain"
       >
         <main className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 lg:px-7 pt-3.5 sm:pt-5 pb-[calc(7rem+env(safe-area-inset-bottom))]">
@@ -1994,29 +2318,44 @@ export const App: React.FC = () => {
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.2 }}
               >
-                <StockDetailSheet
-                  asset={selectedAsset}
-                  fxRate={usdThbRate}
-                  holding={selectedHolding}
-                  isStarred={
-                    prefs.watchlist.includes(selectedAsset.id) ||
-                    prefs.watchlist.includes(selectedAsset.symbol)
+                <Suspense
+                  fallback={
+                    <div className="py-20 flex items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#00B843]" />
+                      <span>กำลังเปิดหน้ากราฟและแผนวิเคราะห์ AI...</span>
+                    </div>
                   }
-                  savedCost={
-                    prefs.costNotes[selectedAsset.id] ?? prefs.costNotes[selectedAsset.symbol]
-                  }
-                  geminiApiKey={prefs.geminiApiKey}
-                  onSaveGeminiKey={(key) =>
-                    updatePrefs((p) => ({ ...p, geminiApiKey: key || undefined }))
-                  }
-                  onBack={() => selectAssetAndSyncHash(null)}
-                  onToggleStar={() => handleToggleWatchlist(selectedAsset.id)}
-                  onSaveCostNote={(cost) => handleSaveCostNote(selectedAsset.id, cost)}
-                  onOpenCreateAlert={() => setAssetAlertModal(selectedAsset)}
-                  onQuickSetPlanAlerts={(tp1, sl) =>
-                    handleQuickCreatePlanAlerts(selectedAsset, tp1, sl)
-                  }
-                />
+                >
+                  <StockDetailSheet
+                    asset={selectedAsset}
+                    fxRate={usdThbRate}
+                    holding={selectedHolding}
+                    isStarred={
+                      prefs.watchlist.includes(selectedAsset.id) ||
+                      prefs.watchlist.includes(selectedAsset.symbol)
+                    }
+                    savedCost={
+                      prefs.costNotes[selectedAsset.id] ?? prefs.costNotes[selectedAsset.symbol]
+                    }
+                    savedMemo={
+                      prefs.assetMemos?.[selectedAsset.id] ??
+                      prefs.assetMemos?.[selectedAsset.symbol] ??
+                      ''
+                    }
+                    geminiApiKey={prefs.geminiApiKey}
+                    onSaveGeminiKey={(key) =>
+                      updatePrefs((p) => ({ ...p, geminiApiKey: key || undefined }))
+                    }
+                    onBack={() => selectAssetAndSyncHash(null)}
+                    onToggleStar={() => handleToggleWatchlist(selectedAsset.id)}
+                    onSaveCostNote={(cost) => handleSaveCostNote(selectedAsset.id, cost)}
+                    onSaveAssetMemo={(memo) => handleSaveAssetMemo(selectedAsset.id, memo)}
+                    onOpenCreateAlert={() => setAssetAlertModal(selectedAsset)}
+                    onQuickSetPlanAlerts={(tp1, sl) =>
+                      handleQuickCreatePlanAlerts(selectedAsset, tp1, sl)
+                    }
+                  />
+                </Suspense>
               </motion.div>
             ) : activeTab === 'STOCKS' ? (
               <motion.div
@@ -2041,6 +2380,17 @@ export const App: React.FC = () => {
                   signalFilter={signalFilter}
                   watchlist={prefs.watchlist}
                   costNotes={prefs.costNotes}
+                  assetMemos={prefs.assetMemos || {}}
+                  displayCurrency={appSettings.displayCurrency}
+                  usdThbRate={usdThbRate}
+                  onToggleDisplayCurrency={() =>
+                    handleUpdateAppSettings({
+                      displayCurrency:
+                        appSettings.displayCurrency === 'THB' ? 'NATIVE' : 'THB',
+                    })
+                  }
+                  onQuickStarIds={handleQuickStarIds}
+                  onClearAllFilters={handleClearAllFilters}
                   activePreset={activePreset}
                   onApplyPreset={handleApplyPreset}
                   recentAssets={recentAssets}
@@ -2083,19 +2433,28 @@ export const App: React.FC = () => {
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.18 }}
               >
-                <PortfolioView
-                  trades={trades}
-                  liveAssetMap={liveAssetMap}
-                  usdThbRate={usdThbRate}
-                  watchlist={prefs.watchlist}
-                  geminiApiKey={prefs.geminiApiKey}
-                  onSaveGeminiKey={(key) =>
-                    updatePrefs((p) => ({ ...p, geminiApiKey: key || undefined }))
+                <Suspense
+                  fallback={
+                    <div className="py-20 flex items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#00B843]" />
+                      <span>กำลังโหลดหน้าพอร์ตลงทุน...</span>
+                    </div>
                   }
-                  onAddTrade={handleAddTrade}
-                  onDeleteTrade={handleDeleteTrade}
-                  onSelectAsset={(a) => selectAssetAndSyncHash(a)}
-                />
+                >
+                  <PortfolioView
+                    trades={trades}
+                    liveAssetMap={liveAssetMap}
+                    usdThbRate={usdThbRate}
+                    watchlist={prefs.watchlist}
+                    geminiApiKey={prefs.geminiApiKey}
+                    onSaveGeminiKey={(key) =>
+                      updatePrefs((p) => ({ ...p, geminiApiKey: key || undefined }))
+                    }
+                    onAddTrade={handleAddTrade}
+                    onDeleteTrade={handleDeleteTrade}
+                    onSelectAsset={(a) => selectAssetAndSyncHash(a)}
+                  />
+                </Suspense>
               </motion.div>
             ) : activeTab === 'TOOLS' ? (
               <motion.div
@@ -2105,10 +2464,19 @@ export const App: React.FC = () => {
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.18 }}
               >
-                <ToolsView
-                  usdThbRate={usdThbRate}
-                  onSelectAsset={(a) => selectAssetAndSyncHash(a)}
-                />
+                <Suspense
+                  fallback={
+                    <div className="py-20 flex items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#00B843]" />
+                      <span>กำลังโหลดหน้าเปรียบเทียบและ DCA...</span>
+                    </div>
+                  }
+                >
+                  <ToolsView
+                    usdThbRate={usdThbRate}
+                    onSelectAsset={(a) => selectAssetAndSyncHash(a)}
+                  />
+                </Suspense>
               </motion.div>
             ) : (
               <motion.div
@@ -2118,12 +2486,21 @@ export const App: React.FC = () => {
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.18 }}
               >
-                <FXTimingView
-                  fxMap={fxMap}
-                  selectedCode={selectedFXCode}
-                  onSelectCode={setSelectedFXCode}
-                  onOpenFXAlert={(fx) => setFxAlertModal(fx)}
-                />
+                <Suspense
+                  fallback={
+                    <div className="py-20 flex items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#00B843]" />
+                      <span>กำลังโหลดหน้าเรทแลกเงิน...</span>
+                    </div>
+                  }
+                >
+                  <FXTimingView
+                    fxMap={fxMap}
+                    selectedCode={selectedFXCode}
+                    onSelectCode={setSelectedFXCode}
+                    onOpenFXAlert={(fx) => setFxAlertModal(fx)}
+                  />
+                </Suspense>
               </motion.div>
             )}
           </AnimatePresence>
@@ -2166,7 +2543,18 @@ export const App: React.FC = () => {
                 type="button"
                 whileHover={{ scale: active ? 1 : 1.03 }}
                 whileTap={{ scale: 0.93 }}
+                onMouseEnter={() => {
+                  if (tab.id === 'PORTFOLIO') void preloadPortfolioView();
+                  else if (tab.id === 'TOOLS') void preloadToolsView();
+                  else if (tab.id === 'FX') void preloadFXView();
+                }}
+                onFocus={() => {
+                  if (tab.id === 'PORTFOLIO') void preloadPortfolioView();
+                  else if (tab.id === 'TOOLS') void preloadToolsView();
+                  else if (tab.id === 'FX') void preloadFXView();
+                }}
                 onClick={() => {
+                  triggerSoftHaptic();
                   selectAssetAndSyncHash(null);
                   setActiveTab(tab.id);
                 }}
@@ -2244,6 +2632,7 @@ export const App: React.FC = () => {
           onToggleSound={() =>
             updatePrefs((p) => ({ ...p, soundEnabled: !p.soundEnabled }))
           }
+          onSendTestAlert={handleSendTestAlert}
           onNavigateTarget={async (type, targetId) => {
             if (type === 'FX') {
               setSelectedAsset(null);
@@ -2286,41 +2675,66 @@ export const App: React.FC = () => {
         onUpdateAvailableChange={(avail) => setHasAppUpdate(avail)}
       />
 
-      <AppSettingsModal
-        open={showSettingsModal}
-        initialTab={settingsInitialTab}
-        onClose={() => setShowSettingsModal(false)}
-        settings={appSettings}
-        onUpdateSettings={handleUpdateAppSettings}
-        themeMode={themeMode}
-        onToggleTheme={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-        prefs={prefs}
-        trades={trades}
-        onImportSyncedPrefs={(data) => {
-          void handleImportSyncedPrefs(data);
-        }}
-      />
+      <Suspense fallback={null}>
+        {showSettingsModal && (
+          <AppSettingsModal
+            open={showSettingsModal}
+            initialTab={settingsInitialTab}
+            onClose={() => setShowSettingsModal(false)}
+            settings={appSettings}
+            onUpdateSettings={handleUpdateAppSettings}
+            themeMode={themeMode}
+            onToggleTheme={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            prefs={prefs}
+            trades={trades}
+            onImportSyncedPrefs={(data) => {
+              void handleImportSyncedPrefs(data);
+            }}
+          />
+        )}
 
-      <CommandPaletteModal
-        open={showCommandPalette}
-        onClose={() => setShowCommandPalette(false)}
-        recents={recentAssets}
-        themeMode={themeMode}
-        onSelectAsset={(asset) => selectAssetAndSyncHash(asset)}
-        onSelectAssetById={(id) => {
-          void handleSelectAssetById(id);
-        }}
-        onNavigateTab={(tab) => {
-          selectAssetAndSyncHash(null);
-          setActiveTab(tab);
-        }}
-        onToggleTheme={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-        onOpenSettings={() => {
-          setSettingsInitialTab('GENERAL');
-          setShowSettingsModal(true);
-        }}
-        onOpenUpdateModal={() => setShowUpdateModal(true)}
-      />
+        {showCommandPalette && (
+          <CommandPaletteModal
+            open={showCommandPalette}
+            onClose={() => setShowCommandPalette(false)}
+            recents={recentAssets}
+            themeMode={themeMode}
+            onSelectAsset={(asset) => selectAssetAndSyncHash(asset)}
+            onSelectAssetById={(id) => {
+              void handleSelectAssetById(id);
+            }}
+            onNavigateTab={(tab) => {
+              selectAssetAndSyncHash(null);
+              setActiveTab(tab);
+            }}
+            onToggleTheme={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            onOpenSettings={() => {
+              setSettingsInitialTab('GENERAL');
+              setShowSettingsModal(true);
+            }}
+            onOpenUpdateModal={() => setShowUpdateModal(true)}
+          />
+        )}
+      </Suspense>
+
+      {/* Floating Scroll-to-Top Button */}
+      <AnimatePresence>
+        {showBackToTop && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, scale: 0.85, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.85, y: 12 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+            title="กลับขึ้นด้านบนสุด"
+            aria-label="กลับขึ้นด้านบนสุด"
+            className="fixed right-4 sm:right-6 bottom-[calc(5.2rem+env(safe-area-inset-bottom))] z-30 w-10 h-10 rounded-full bg-[#111111] hover:bg-[#262626] text-[#5DF591] border border-white/15 shadow-[0_8px_24px_rgba(15,23,42,0.22)] flex items-center justify-center cursor-pointer"
+          >
+            <ArrowUp className="w-4 h-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       {/* Initial Startup Readiness Splash Screen */}
       <AnimatePresence>

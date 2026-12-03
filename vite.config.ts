@@ -5,6 +5,22 @@ import { marketApiPlugin } from './server/marketApi';
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), marketApiPlugin()],
+  build: {
+    chunkSizeWarningLimit: 750,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+          if (id.includes('framer-motion') || id.includes('motion-dom')) return 'vendor-motion';
+          if (id.includes('lightweight-charts')) return 'vendor-charts';
+          if (id.includes('tesseract')) return 'vendor-ocr';
+          if (id.includes('qrcode')) return 'vendor-qr';
+          if (id.includes('lucide-react')) return 'vendor-icons';
+        },
+      },
+    },
+  },
   server: {
     watch: {
       ignored: ['**/.universe-cache.json', '**/tsconfig.tsbuildinfo', '**/server/**'],
