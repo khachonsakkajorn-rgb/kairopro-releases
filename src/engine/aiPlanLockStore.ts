@@ -1,4 +1,4 @@
-import type { AssetCategory, TimeframeTradePlan, TradeHorizon } from '../types';
+import type { AssetCategory, Timeframe, TimeframeTradePlan, TradeHorizon } from '../types';
 import { isLeveragedFxInstrument } from './forexAiEngine';
 
 export type LockedPlanLiveStatus =
@@ -23,8 +23,8 @@ export interface LockedAIPlanRecord {
   tp2HitAt: number | null;
 }
 
-// v7 key fixes SHORT invalidation/TP2 status checks, direction flip, and FX/Metal tolerance
-const STORAGE_KEY = 'kairo_locked_ai_plans_v7';
+// v8 key isolates per-timeframe MTF adaptive plans (M15/H1/H4/D1/W1/MN) + SHORT invalidation/TP2 fixes
+const STORAGE_KEY = 'kairo_locked_ai_plans_v8';
 const THAI_MONTHS_SHORT = [
   'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
   'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.',
@@ -64,25 +64,32 @@ function writeAllLocked(map: Record<string, LockedAIPlanRecord>) {
   }
 }
 
-function getMaxAgeMs(horizon: TradeHorizon): number {
+function getMaxAgeMs(horizon: TradeHorizon, scopeKey?: string): number {
+  if (scopeKey === 'M15' || scopeKey === '1D') return 6 * 3600 * 1000;
+  if (scopeKey === 'H1' || scopeKey === '5D') return 18 * 3600 * 1000;
+  if (scopeKey === 'H4' || scopeKey === '1M') return 3 * 24 * 3600 * 1000;
+  if (scopeKey === 'D1' || scopeKey === '3M' || scopeKey === '6M' || scopeKey === 'YTD' || scopeKey === '1Y') {
+    return 14 * 24 * 3600 * 1000;
+  }
   if (horizon === 'SHORT') return 3 * 24 * 3600 * 1000; // 3 days
   if (horizon === 'MEDIUM') return 14 * 24 * 3600 * 1000; // 14 days
   return 45 * 24 * 3600 * 1000; // 45 days
 }
 
 /**
- * Resolves a professional, Single-Source-of-Truth locked AI plan for (assetId, horizon).
+ * Resolves a professional, Single-Source-of-Truth locked AI plan for (assetId, scopeKey || horizon).
  * - NEVER locks fallback scanner data (`freshPlan` must come from real `aiReport`).
  * - Keeps the plan stable while price trades within structure.
  * - Automatically updates ONLY when:
  *   1) Price breaks decisively below SL (or stays below SL for >= 20 min)
- *   2) Price completed TP2 (+6%)
- *   3) Fresh real AI verdict reversed sharply (ENTRY <-> EXIT) or score shifted >= 18 pts
- *   4) Plan exceeded its horizon validity window
+ *   2) Price completed TP2
+ *   3) Fresh real AI verdict reversed sharply (ENTRY <-> EXIT / direction flip) or score shifted >= 18 pts
+ *   4) Plan exceeded its timeframe validity window
  */
 export function resolveLockedAIPlan(params: {
   assetId: string;
   horizon: TradeHorizon;
+  scopeKey?: Timeframe | string;
   category: AssetCategory;
   symbol?: string;
   livePrice: number;
@@ -94,19 +101,20 @@ export function resolveLockedAIPlan(params: {
   statusLabelThai: string;
   needsPersist?: boolean;
 } | null {
-  const { assetId, horizon, category, symbol, livePrice, freshPlan, forceRefresh = false } = params;
+  const { assetId, horizon, scopeKey, category, symbol, livePrice, freshPlan, forceRefresh = false } = params;
   if (!freshPlan) return null;
 
-  const key = `${assetId}::${horizon}`;
+  const key = `${assetId}::${scopeKey || horizon}`;
   const now = Date.now();
   const all = readAllLocked();
   const existing = all[key];
 
   const isFxSpot = isLeveragedFxInstrument({ category, symbol: symbol || assetId });
-  const slNoiseRatio = isFxSpot ? 0.002 : 0.008;
-  const slHardBreakRatio = isFxSpot ? 0.008 : 0.035;
-  const tp2DoneRatio = isFxSpot ? 0.012 : 0.06;
-  const sustainedBreakMs = 20 * 60 * 1000;
+  const isMicroTf = scopeKey === 'M15' || scopeKey === 'H1' || scopeKey === '1D' || scopeKey === '5D';
+  const slNoiseRatio = isFxSpot ? (isMicroTf ? 0.0008 : 0.002) : isMicroTf ? 0.004 : 0.008;
+  const slHardBreakRatio = isFxSpot ? (isMicroTf ? 0.003 : 0.008) : isMicroTf ? 0.015 : 0.035;
+  const tp2DoneRatio = isFxSpot ? (isMicroTf ? 0.004 : 0.012) : isMicroTf ? 0.025 : 0.06;
+  const sustainedBreakMs = isMicroTf ? 8 * 60 * 1000 : 20 * 60 * 1000;
 
   let record: LockedAIPlanRecord | undefined = existing ? { ...existing } : undefined;
   let shouldReplace = !existing || forceRefresh;
@@ -121,7 +129,7 @@ export function resolveLockedAIPlan(params: {
     const p = existing.plan;
     const isShort = isPlanShort(p);
     const ageMs = now - existing.createdAt;
-    const maxAgeMs = getMaxAgeMs(horizon);
+    const maxAgeMs = getMaxAgeMs(horizon, scopeKey);
     const regimeReversed =
       (p.action === 'ENTRY' && freshPlan.action === 'EXIT') ||
       (p.action === 'EXIT' && freshPlan.action === 'ENTRY') ||

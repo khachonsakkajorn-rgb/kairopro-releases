@@ -233,6 +233,9 @@ export interface TimeframeTradePlan {
   reasoningThai: string;
   planStepsThai: string[];
   strategyTagThai?: string;
+  timeframeCode?: Timeframe;
+  mtfRelation?: 'MACRO' | 'ALIGNED' | 'COUNTER_SHIFT';
+  mtfAlignmentNoteThai?: string;
   winRatePct?: number | null;
   expectancyR?: number | null;
   backtestTrades?: number;

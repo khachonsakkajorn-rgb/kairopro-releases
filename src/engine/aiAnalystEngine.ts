@@ -349,7 +349,27 @@ export function runOnDeviceAIAnalyst(payload: {
     annVol = 26;
   }
 
-  const safeAtr = Math.max(atr14, price * (isForex ? 0.0035 : 0.012));
+  const barStepSec =
+    candles.length >= 10 && candles[candles.length - 1].time > candles[candles.length - 10].time
+      ? (candles[candles.length - 1].time - candles[candles.length - 10].time) / 9
+      : 86400;
+  const eqAtrFloorRatio =
+    barStepSec <= 1800
+      ? isForex
+        ? 0.0006
+        : 0.0018
+      : barStepSec <= 5400
+      ? isForex
+        ? 0.0011
+        : 0.0035
+      : barStepSec <= 21600
+      ? isForex
+        ? 0.0022
+        : 0.0065
+      : isForex
+      ? 0.0035
+      : 0.012;
+  const safeAtr = Math.max(atr14, price * eqAtrFloorRatio);
   const extFromEma20Atr = (price - e20) / Math.max(safeAtr, 1e-6);
 
   // Market Regime Classification Engine (ADX + Choppiness + ATR Expansion Shock)

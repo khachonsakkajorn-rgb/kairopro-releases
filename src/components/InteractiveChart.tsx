@@ -1799,8 +1799,26 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
           </div>
 
           <p className="text-[11px] font-semibold text-[#475569] leading-relaxed">
-            <strong className="text-[#111111]">กราฟกำลังเกิดอะไรขึ้น:</strong> {magicData.happeningNowThai}
+            <strong className="text-[#111111]">กราฟ ({timeframe}) กำลังเกิดอะไรขึ้น:</strong> {magicData.happeningNowThai}
           </p>
+          {activePlan?.mtfAlignmentNoteThai && (
+            <div
+              className={`rounded-xl px-2.5 py-1.5 text-[10.5px] font-extrabold border ${
+                activePlan.mtfRelation === 'COUNTER_SHIFT'
+                  ? 'bg-[#FFF9EB] border-[#FDE68A] text-[#B45309]'
+                  : activePlan.mtfRelation === 'ALIGNED'
+                  ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
+                  : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]'
+              }`}
+            >
+              {activePlan.mtfRelation === 'COUNTER_SHIFT'
+                ? '⚡ Multi-Timeframe Alert: '
+                : activePlan.mtfRelation === 'ALIGNED'
+                ? '✓ Multi-Timeframe Sync: '
+                : '◎ Macro Anchor: '}
+              {activePlan.mtfAlignmentNoteThai}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
             {activePlan && (

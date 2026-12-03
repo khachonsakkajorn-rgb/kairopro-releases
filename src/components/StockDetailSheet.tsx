@@ -73,6 +73,7 @@ import {
 import { computeForexPositionSizing } from '../engine/assetClassQuant';
 import { isLeveragedFxInstrument } from '../engine/forexAiEngine';
 import { persistLockedAIPlan, resolveLockedAIPlan } from '../engine/aiPlanLockStore';
+import { buildChartTimeframeAwarePlan } from '../engine/multiTimeframePlanEngine';
 import { mergeLiveTickIntoCandles, sanitizeCandles } from '../utils/candleSanitizer';
 import {
   formatAssetPrice,
@@ -796,23 +797,72 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
   const isLeveragedFx = isLeveragedFxInstrument(asset);
   const displaySymbol = formatAssetSymbol(asset.symbol, asset.category);
   const fxPipSize = isLeveragedFx ? asset.pipSize || getForexPipSize(asset.symbol, liveMainPrice) : 0.01;
-  const freshActivePlan: TimeframeTradePlan | null = useMemo(
-    () => aiReport?.timeframePlans?.[selectedHorizon] ?? null,
-    [aiReport, selectedHorizon]
-  );
+  const isDefaultTfHorizon = selectedHorizon === timeframeToHorizon(timeframe);
+  const { plan: mtfAdaptedPlan, chartAiReport } = useMemo(() => {
+    if (!aiReport?.timeframePlans) {
+      return { plan: null, chartAiReport: aiReport };
+    }
+    if (!isDefaultTfHorizon) {
+      return {
+        plan: aiReport.timeframePlans[selectedHorizon] ?? null,
+        chartAiReport: aiReport,
+      };
+    }
+    return buildChartTimeframeAwarePlan({
+      asset,
+      timeframe,
+      candles: activeCandles,
+      macroReport: aiReport,
+      livePrice: liveMainPrice,
+      news,
+      holders: holders || {
+        sourceLabel: 'Market Data',
+        institutionalPct: null,
+        totalHoldingsValue: null,
+        totalSharesOut: null,
+        gurus: [],
+        topInstitutions: [],
+        note: '',
+      },
+      marketSnapshot,
+    });
+  }, [
+    asset,
+    timeframe,
+    activeCandles,
+    aiReport,
+    selectedHorizon,
+    isDefaultTfHorizon,
+    liveMainPrice,
+    news,
+    holders,
+    marketSnapshot,
+  ]);
 
+  const activeScopeKey = isDefaultTfHorizon ? timeframe : selectedHorizon;
   const lastForceNonceRef = useRef<number>(0);
   const lockedPlanBundle = useMemo(() => {
     const force = planRefreshNonce > lastForceNonceRef.current;
     return resolveLockedAIPlan({
       assetId: asset.id,
       horizon: selectedHorizon,
+      scopeKey: activeScopeKey,
       category: asset.category,
+      symbol: asset.symbol,
       livePrice: liveMainPrice,
-      freshPlan: freshActivePlan,
+      freshPlan: mtfAdaptedPlan,
       forceRefresh: force,
     });
-  }, [asset.id, asset.category, selectedHorizon, liveMainPrice, freshActivePlan, planRefreshNonce]);
+  }, [
+    asset.id,
+    asset.category,
+    asset.symbol,
+    selectedHorizon,
+    activeScopeKey,
+    liveMainPrice,
+    mtfAdaptedPlan,
+    planRefreshNonce,
+  ]);
 
   useEffect(() => {
     if (planRefreshNonce > lastForceNonceRef.current) {
@@ -1389,7 +1439,7 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
               asset={asset}
               candles={activeCandles}
               activePlan={activePlan ?? undefined}
-              aiReport={aiReport}
+              aiReport={chartAiReport || aiReport}
               lockedPlanRecord={lockedPlanBundle?.record ?? null}
               planLiveStatus={lockedPlanBundle?.liveStatus}
               planStatusLabel={lockedPlanBundle?.statusLabelThai}
@@ -1402,7 +1452,8 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                   timeframe === '3M' ||
                   timeframe === '6M' ||
                   timeframe === 'YTD' ||
-                  timeframe === '1Y'
+                  timeframe === '1Y' ||
+                  timeframe === 'D1'
                     ? 'DAILY'
                     : timeframe
                 ]
@@ -1665,6 +1716,24 @@ export const StockDetailSheet: React.FC<StockDetailSheetProps> = ({
                             <div className="text-[11px] font-semibold text-[#64748B] truncate">
                               {activePlan.sessionQualityThai || activePlan.strategyTagThai || activePlan.trendThai}
                             </div>
+                            {activePlan.mtfAlignmentNoteThai && (
+                              <div
+                                className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9.5px] font-extrabold ${
+                                  activePlan.mtfRelation === 'COUNTER_SHIFT'
+                                    ? 'bg-[#FFF9EB] text-[#B45309] border border-[#FDE68A]'
+                                    : activePlan.mtfRelation === 'ALIGNED'
+                                    ? 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]'
+                                    : 'bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0]'
+                                }`}
+                              >
+                                {activePlan.mtfRelation === 'COUNTER_SHIFT'
+                                  ? '⚡'
+                                  : activePlan.mtfRelation === 'ALIGNED'
+                                  ? '✓'
+                                  : '◎'}{' '}
+                                {activePlan.mtfAlignmentNoteThai}
+                              </div>
+                            )}
                           </div>
                         </div>
                         <MiniScoreRing score={activePlan.convictionScore} size={34} strokeWidth={3} />

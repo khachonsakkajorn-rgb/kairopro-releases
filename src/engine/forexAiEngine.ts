@@ -1460,7 +1460,27 @@ export function runDedicatedForexAIAnalyst(payload: {
     }
   }
 
-  const safeAtr = Math.max(atr14, price * (isFineFX ? 0.0045 : 0.0068));
+  const barStepSec =
+    candles.length >= 10 && candles[candles.length - 1].time > candles[candles.length - 10].time
+      ? (candles[candles.length - 1].time - candles[candles.length - 10].time) / 9
+      : 86400;
+  const fxAtrFloorRatio =
+    barStepSec <= 1800
+      ? isFineFX
+        ? 0.00055
+        : 0.00095
+      : barStepSec <= 5400
+      ? isFineFX
+        ? 0.00105
+        : 0.0018
+      : barStepSec <= 21600
+      ? isFineFX
+        ? 0.0021
+        : 0.0035
+      : isFineFX
+      ? 0.0045
+      : 0.0068;
+  const safeAtr = Math.max(atr14, price * fxAtrFloorRatio);
 
   // Core Pillars: EMA System + Divergences + Fibonacci + Chart Patterns + Structural Swings + FX Macro News
   const emaSys = analyzeFxEmaSystem(
